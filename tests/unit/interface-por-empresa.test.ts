@@ -199,18 +199,20 @@ describe("medição da folga (pergunta de aceite da issue #1341)", () => {
     expect(itensNoMenuLateral(combinarInterfaces(completa, completa))).toBe(15);
   });
 
-  it("configuração SIMPLIFICADA (empresa escolhe o preset): 6 itens, folga 9", () => {
+  // Fork Cavalcante & Guedes: o Relatório de leads é porta essencial, então
+  // entra em toda escolha da empresa (uma linha a mais nas duas medições abaixo).
+  it("configuração SIMPLIFICADA (empresa escolhe o preset): 7 itens, folga 8", () => {
     const itens = itensNoMenuLateral(combinarInterfaces(simplificada, completa));
-    expect(itens).toBe(6);
-    expect(15 - itens).toBe(9);
+    expect(itens).toBe(7);
+    expect(15 - itens).toBe(8);
   });
 
-  it("configuração MÍNIMA (empresa escolhe 1 porta): 1 item, folga 14", () => {
+  it("configuração MÍNIMA (empresa escolhe 1 porta): 2 itens, folga 13", () => {
     const minima = combinarInterfaces({ preset: "completa", destinos: ["/app/inbox"] }, completa);
     expect(interfaceTemDestino(minima, "admin")).toBe(true); // a guarda exige ≥1 porta
     const itens = itensNoMenuLateral(minima);
-    expect(itens).toBe(1);
-    expect(15 - itens).toBe(14);
+    expect(itens).toBe(2);
+    expect(15 - itens).toBe(13);
   });
 
   it("nenhuma escolha da empresa pode AUMENTAR o menu (é interseção, não soma)", () => {

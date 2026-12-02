@@ -10,6 +10,7 @@
 
 export const CHAVE_ORIGEM = "origem";
 export const CHAVE_CAMPANHA = "campanha";
+export const CHAVE_AREA = "area";
 export const CHAVE_FOLLOWUPS = "followups_enviados";
 export const CHAVE_ULTIMO_FOLLOWUP = "ultimo_followup_em";
 export const CHAVE_PROPOSTA = "proposta";
@@ -24,6 +25,57 @@ export const ORIGENS = [
   { value: "site", label: "Site" },
   { value: "outros", label: "Outros" },
 ] as const;
+
+/** A ÁREA DO CASO — o "tipo de lead" do relatório. */
+export const AREAS = [
+  { value: "criminal", label: "Criminal" },
+  { value: "trabalhista", label: "Trabalhista" },
+  { value: "bancario", label: "Bancário" },
+  { value: "civel", label: "Cível" },
+  { value: "familia", label: "Família" },
+  { value: "consumidor", label: "Consumidor" },
+  { value: "saude", label: "Saúde / plano de saúde" },
+  { value: "previdenciario", label: "Previdenciário" },
+  { value: "imobiliario", label: "Imobiliário" },
+  { value: "outros", label: "Outros" },
+] as const;
+
+export const SEM_AREA = "Área não informada";
+
+/** Tags que o escritório já usa nas conversas e que dizem a área. */
+const AREA_PELA_TAG: Record<string, string> = {
+  criminal: "criminal",
+  trabalhista: "trabalhista",
+  "bancário": "bancario",
+  bancario: "bancario",
+  "cível": "civel",
+  civel: "civel",
+  "família": "familia",
+  familia: "familia",
+  consumidor: "consumidor",
+  "saúde": "saude",
+  saude: "saude",
+  "previdenciário": "previdenciario",
+  previdenciario: "previdenciario",
+};
+
+/** A área gravada no negócio; sem ela, a que a etiqueta do negócio ou do contato diz. */
+export function areaDoLead(
+  custom: Record<string, unknown> | null | undefined,
+  ...listasDeTags: Array<readonly string[] | null | undefined>
+): string {
+  const gravada = custom?.[CHAVE_AREA];
+  if (typeof gravada === "string" && gravada.trim()) {
+    return AREAS.find((a) => a.value === gravada)?.label ?? gravada;
+  }
+  for (const tags of listasDeTags) {
+    for (const t of tags ?? []) {
+      const v = AREA_PELA_TAG[t.trim().toLowerCase()];
+      if (v) return AREAS.find((a) => a.value === v)!.label;
+    }
+  }
+  return SEM_AREA;
+}
 
 export type ValorDeOrigem = (typeof ORIGENS)[number]["value"];
 

@@ -32,6 +32,8 @@ import { useBulkAction } from "@/hooks/kanban/useBulkAction";
 import { apiClient } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import {
+  AREAS,
+  CHAVE_AREA,
   CHAVE_CAMPANHA,
   CHAVE_FOLLOWUPS,
   CHAVE_ORIGEM,
@@ -143,6 +145,7 @@ export function FunilDoEscritorio({
   }
 
   const origem = typeof campos[CHAVE_ORIGEM] === "string" ? (campos[CHAVE_ORIGEM] as string) : "";
+  const area = typeof campos[CHAVE_AREA] === "string" ? (campos[CHAVE_AREA] as string) : "";
 
   return (
     <section data-testid="lateral-funil">
@@ -244,6 +247,25 @@ export function FunilDoEscritorio({
             {ORIGENS.map((o) => (
               <SelectItem key={o.value} value={o.value} className="text-xs">
                 {o.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <label className="block text-[11px] font-medium text-muted-foreground" htmlFor={`area-${negocio.id}`}>
+          {t("Área do caso")}
+        </label>
+        <Select
+          value={area || undefined}
+          onValueChange={(v) => void gravarCampos({ [CHAVE_AREA]: v })}
+          disabled={somenteLeitura || ocupado}
+        >
+          <SelectTrigger id={`area-${negocio.id}`} className={cn("h-8 w-full text-xs", !area && "border-warning")}>
+            <SelectValue placeholder={t("Escolha a área")} />
+          </SelectTrigger>
+          <SelectContent>
+            {AREAS.map((a) => (
+              <SelectItem key={a.value} value={a.value} className="text-xs">
+                {a.label}
               </SelectItem>
             ))}
           </SelectContent>

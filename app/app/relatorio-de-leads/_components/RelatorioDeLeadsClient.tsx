@@ -1,35 +1,48 @@
 "use client";
 /**
  * A tela do relatório de leads: escolhe o período (quinzena, mês ou datas
- * livres), mostra os números e baixa a planilha. A conta é do servidor
- * (`/api/v1/reports/leads-do-periodo`), que a faz em `lib/escritorio/relatorio-de-leads.ts`.
+ * livres), filtra por origem, estado, área e situação, mostra os números e
+ * gera o PDF ou a planilha. O servidor lê os leads do período
+ * (`/api/v1/reports/leads-do-periodo`); os filtros cortam as linhas aqui e a
+ * conta é refeita pela MESMA `agregar` do servidor.
  */
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAuth } from "@/hooks/auth/AuthProvider";
 import { useT } from "@/hooks/i18n/useT";
 import { apiClient } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import {
+  SITUACAO,
+  TAGS_FORA_DO_RELATORIO,
+  agregar,
+  diaEmBrasilia,
+  filtrarLinhas,
   periodosProntos,
   relatorioEmCsv,
-  TAGS_FORA_DO_RELATORIO,
+  relatorioEmHtml,
   type Contagem,
+  type FiltrosDoRelatorio,
   type RelatorioDeLeads,
 } from "@/lib/escritorio/relatorio-de-leads";
 
 const brl = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const dataBr = (iso: string) => iso.split("-").reverse().join("/");
+const dataBr = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
+const valoresDe = (lista: Contagem[]) => lista.map((c) => c.chave);
 
 export function RelatorioDeLeadsClient() {
   const t = useT();
+  const { activeOrg } = useAuth();
   const prontos = useMemo(() => periodosProntos(new Date()), []);
   const [escolha, setEscolha] = useState<string>("quinzena-atual");
   const [livre, setLivre] = useState({ inicio: prontos[2]!.inicio, fim: prontos[2]!.fim });
+  const [filtros, setFiltros] = useState<FiltrosDoRelatorio>({});
   const periodo = escolha === "livre" ? livre : (prontos.find((p) => p.id === escolha) ?? prontos[0]!);
 
   const q = useQuery({
@@ -40,17 +53,37 @@ export function RelatorioDeLeadsClient() {
       ),
     select: (r) => r.data,
   });
-  const r = q.data;
+  const cheio = q.data;
 
-  function baixar() {
+  const linhas = useMemo(() => (cheio ? filtrarLinhas(cheio.linhas, filtros) : []), [cheio, filtros]);
+  const ganhos = useMemo(() => (cheio ? filtrarLinhas(cheio.ganhos, filtros) : []), [cheio, filtros]);
+  const r = useMemo(() => (cheio ? agregar(linhas, ganhos) : null), [cheio, linhas, ganhos]);
+  const filtrando = Object.values(filtros).some(Boolean);
+
+  function baixarPlanilha() {
     if (!r) return;
-    const blob = new Blob([relatorioEmCsv(r)], { type: "text/csv;charset=utf-8" });
+    const blob = new Blob([relatorioEmCsv(linhas)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = `leads_${periodo.inicio}_a_${periodo.fim}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  function gerarPdf() {
+    if (!r) return;
+    const janela = window.open("", "_blank");
+    if (!janela) {
+      toast.error(t("O navegador bloqueou a janela do PDF. Libere pop-ups para este site e tente de novo."));
+      return;
+    }
+    janela.document.open();
+    janela.document.write(relatorioEmHtml(r, periodo, filtros, linhas, activeOrg?.name ?? ""));
+    janela.document.close();
+    janela.focus();
+    // Dá tempo de a página desenhar antes da caixa de impressão.
+    setTimeout(() => janela.print(), 400);
   }
 
   return (
@@ -77,12 +110,35 @@ export function RelatorioDeLeadsClient() {
             <Input type="date" className="h-8 w-40" value={livre.fim} onChange={(e) => setLivre((l) => ({ ...l, fim: e.target.value }))} />
           </div>
         )}
-        <div className="ml-auto">
-          <Button size="sm" variant="outline" onClick={baixar} disabled={!r || r.linhas.length === 0}>
+        <div className="ml-auto flex gap-2">
+          <Button size="sm" onClick={gerarPdf} disabled={!r || r.entraram === 0} data-testid="relatorio-gerar-pdf">
+            {t("Gerar PDF")}
+          </Button>
+          <Button size="sm" variant="outline" onClick={baixarPlanilha} disabled={!r || r.entraram === 0}>
             {t("Baixar planilha (Excel)")}
           </Button>
         </div>
       </div>
+
+      {cheio && (
+        <Card className="flex flex-wrap items-end gap-3 p-3" data-testid="relatorio-filtros">
+          <Filtro rotulo={t("Origem")} valor={filtros.origem} opcoes={valoresDe(cheio.por_origem)} onChange={(v) => setFiltros((f) => ({ ...f, origem: v }))} />
+          <Filtro rotulo={t("Estado (DDD)")} valor={filtros.uf} opcoes={valoresDe(cheio.por_uf)} onChange={(v) => setFiltros((f) => ({ ...f, uf: v }))} />
+          <Filtro rotulo={t("Área do caso")} valor={filtros.area} opcoes={valoresDe(cheio.por_area)} onChange={(v) => setFiltros((f) => ({ ...f, area: v }))} />
+          <Filtro
+            rotulo={t("Situação")}
+            valor={filtros.status}
+            opcoes={Object.keys(SITUACAO)}
+            rotuloDaOpcao={(v) => (v === "open" ? t("Em aberto") : v === "won" ? t("Fechou") : t("Não fechou"))}
+            onChange={(v) => setFiltros((f) => ({ ...f, status: v }))}
+          />
+          {filtrando && (
+            <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setFiltros({})}>
+              {t("Limpar filtros")}
+            </Button>
+          )}
+        </Card>
+      )}
 
       <p className="text-xs text-muted-foreground">
         {t("Período: {inicio} a {fim}.").replace("{inicio}", dataBr(periodo.inicio)).replace("{fim}", dataBr(periodo.fim))}{" "}
@@ -109,7 +165,7 @@ export function RelatorioDeLeadsClient() {
           </div>
 
           {r.sem_origem > 0 && (
-            <p className="rounded-md border border-warning bg-warning-bg/40 p-2 text-xs">
+            <p className="rounded-md border border-warning p-2 text-xs">
               {t("{n} lead(s) sem origem informada. Preencha a origem no bloco Funil da conversa para o relatório ficar completo.").replace(
                 "{n}",
                 String(r.sem_origem),
@@ -117,18 +173,21 @@ export function RelatorioDeLeadsClient() {
             </p>
           )}
 
+          <LeadsPorDia dias={r.por_dia} />
+
           <div className="grid gap-4 lg:grid-cols-2">
-            <TabelaDeContagem titulo={t("Por origem")} linhas={r.por_origem} total={r.entraram} />
-            <TabelaDeContagem titulo={t("Por estado (DDD)")} linhas={r.por_uf} total={r.entraram} />
+            <TabelaDeContagem titulo={t("Por origem")} linhas={r.por_origem} total={r.entraram} onEscolher={(v) => setFiltros((f) => ({ ...f, origem: v }))} />
+            <TabelaDeContagem titulo={t("Por área do caso")} linhas={r.por_area} total={r.entraram} onEscolher={(v) => setFiltros((f) => ({ ...f, area: v }))} />
+            <TabelaDeContagem titulo={t("Por estado (DDD)")} linhas={r.por_uf} total={r.entraram} onEscolher={(v) => setFiltros((f) => ({ ...f, uf: v }))} />
             <TabelaDeContagem titulo={t("Por campanha / indicação")} linhas={r.por_campanha} total={r.entraram} />
-            <div className="space-y-4">
-              <ListaSimples titulo={t("Etapa atual dos leads")} linhas={r.por_etapa} total={r.entraram} />
-              <ListaSimples titulo={t("Motivos de não fechar")} linhas={r.motivos_de_perda} total={r.nao_fechou} />
-            </div>
+            <ListaSimples titulo={t("Etapa atual dos leads")} linhas={r.por_etapa} total={r.entraram} />
+            <ListaSimples titulo={t("Motivos de não fechar")} linhas={r.motivos_de_perda} total={r.nao_fechou} />
           </div>
 
           <Card className="overflow-x-auto p-0">
-            <h2 className="border-b border-border px-4 py-2 text-sm font-semibold">{t("Leads do período")}</h2>
+            <h2 className="border-b border-border px-4 py-2 text-sm font-semibold">
+              {t("Leads do período")} ({linhas.length})
+            </h2>
             <table className="w-full text-xs">
               <thead className="text-left text-muted-foreground">
                 <tr>
@@ -137,25 +196,27 @@ export function RelatorioDeLeadsClient() {
                   <th className="px-3 py-2 font-medium">{t("UF")}</th>
                   <th className="px-3 py-2 font-medium">{t("Origem")}</th>
                   <th className="px-3 py-2 font-medium">{t("Campanha")}</th>
+                  <th className="px-3 py-2 font-medium">{t("Área")}</th>
                   <th className="px-3 py-2 font-medium">{t("Etapa")}</th>
                   <th className="px-3 py-2 font-medium">{t("Situação")}</th>
                 </tr>
               </thead>
               <tbody>
-                {r.linhas.map((l, i) => (
+                {linhas.map((l, i) => (
                   <tr key={i} className="border-t border-border">
-                    <td className="px-3 py-1.5 tabular-nums">{dataBr(l.data.slice(0, 10))}</td>
+                    <td className="px-3 py-1.5 tabular-nums">{dataBr(diaEmBrasilia(l.data))}</td>
                     <td className="px-3 py-1.5">{l.nome}</td>
                     <td className="px-3 py-1.5">{l.uf}</td>
                     <td className={cn("px-3 py-1.5", l.origem.startsWith("Sem") && "text-muted-foreground")}>{l.origem}</td>
                     <td className="px-3 py-1.5">{l.campanha}</td>
+                    <td className={cn("px-3 py-1.5", l.area.startsWith("Área não") && "text-muted-foreground")}>{l.area}</td>
                     <td className="px-3 py-1.5">{l.etapa}</td>
                     <td className="px-3 py-1.5">{l.situacao}</td>
                   </tr>
                 ))}
-                {r.linhas.length === 0 && (
+                {linhas.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">{t("Nenhum lead neste período.")}</td>
+                    <td colSpan={8} className="px-3 py-6 text-center text-muted-foreground">{t("Nenhum lead neste período.")}</td>
                   </tr>
                 )}
               </tbody>
@@ -164,6 +225,59 @@ export function RelatorioDeLeadsClient() {
         </>
       )}
     </div>
+  );
+}
+
+function Filtro({
+  rotulo,
+  valor,
+  opcoes,
+  onChange,
+  rotuloDaOpcao,
+}: {
+  rotulo: string;
+  valor: string | undefined;
+  opcoes: string[];
+  onChange: (v: string | undefined) => void;
+  rotuloDaOpcao?: (v: string) => string;
+}) {
+  const t = useT();
+  return (
+    <label className="flex flex-col gap-1 text-[11px] font-medium text-muted-foreground">
+      {rotulo}
+      <select
+        className="h-8 min-w-40 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+        value={valor ?? ""}
+        onChange={(e) => onChange(e.target.value || undefined)}
+      >
+        <option value="">{t("Todos")}</option>
+        {opcoes.map((o) => (
+          <option key={o} value={o}>
+            {rotuloDaOpcao ? rotuloDaOpcao(o) : o}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function LeadsPorDia({ dias }: { dias: Array<{ chave: string; total: number }> }) {
+  const t = useT();
+  if (dias.length === 0) return null;
+  const max = Math.max(1, ...dias.map((d) => d.total));
+  return (
+    <Card className="p-3">
+      <h2 className="mb-2 text-sm font-semibold">{t("Leads por dia")}</h2>
+      <div className="flex h-32 items-end gap-1">
+        {dias.map((d) => (
+          <div key={d.chave} className="flex min-w-0 flex-1 flex-col items-center justify-end" title={`${dataBr(d.chave)}: ${d.total}`}>
+            <span className="text-[10px] tabular-nums text-muted-foreground">{d.total}</span>
+            <span className="w-3/4 rounded-t-sm bg-accent" style={{ height: `${(d.total / max) * 88}px` }} />
+            <span className="mt-1 text-[9px] text-muted-foreground">{`${d.chave.slice(8, 10)}/${d.chave.slice(5, 7)}`}</span>
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }
 
@@ -177,7 +291,17 @@ function Indicador({ rotulo, valor, detalhe, destaque }: { rotulo: string; valor
   );
 }
 
-function TabelaDeContagem({ titulo, linhas, total }: { titulo: string; linhas: Contagem[]; total: number }) {
+function TabelaDeContagem({
+  titulo,
+  linhas,
+  total,
+  onEscolher,
+}: {
+  titulo: string;
+  linhas: Contagem[];
+  total: number;
+  onEscolher?: (chave: string) => void;
+}) {
   const t = useT();
   return (
     <Card className="p-0">
@@ -187,6 +311,7 @@ function TabelaDeContagem({ titulo, linhas, total }: { titulo: string; linhas: C
           <tr>
             <th className="px-3 py-1.5 font-medium" />
             <th className="px-2 py-1.5 text-right font-medium">{t("Leads")}</th>
+            <th className="px-2 py-1.5 text-right font-medium">%</th>
             <th className="px-2 py-1.5 text-right font-medium">{t("Fecharam")}</th>
             <th className="px-2 py-1.5 text-right font-medium">{t("Não")}</th>
             <th className="px-2 py-1.5 text-right font-medium">{t("Conv.")}</th>
@@ -196,12 +321,19 @@ function TabelaDeContagem({ titulo, linhas, total }: { titulo: string; linhas: C
           {linhas.map((l) => (
             <tr key={l.chave} className="border-t border-border">
               <td className="px-3 py-1.5">
-                <div>{l.chave}</div>
+                {onEscolher ? (
+                  <button type="button" className="text-left hover:underline" onClick={() => onEscolher(l.chave)} title={t("Filtrar por este item")}>
+                    {l.chave}
+                  </button>
+                ) : (
+                  <div>{l.chave}</div>
+                )}
                 <div className="mt-1 h-1 rounded-full bg-muted">
                   <div className="h-1 rounded-full bg-accent" style={{ width: `${total ? (l.total / total) * 100 : 0}%` }} />
                 </div>
               </td>
               <td className="px-2 py-1.5 text-right tabular-nums">{l.total}</td>
+              <td className="px-2 py-1.5 text-right tabular-nums">{total ? Math.round((l.total / total) * 100) : 0}%</td>
               <td className="px-2 py-1.5 text-right tabular-nums">{l.fechou}</td>
               <td className="px-2 py-1.5 text-right tabular-nums">{l.nao_fechou}</td>
               <td className="px-2 py-1.5 text-right tabular-nums">
@@ -211,7 +343,7 @@ function TabelaDeContagem({ titulo, linhas, total }: { titulo: string; linhas: C
           ))}
           {linhas.length === 0 && (
             <tr>
-              <td colSpan={5} className="px-3 py-4 text-center text-muted-foreground">{t("Sem dados.")}</td>
+              <td colSpan={6} className="px-3 py-4 text-center text-muted-foreground">{t("Sem dados.")}</td>
             </tr>
           )}
         </tbody>

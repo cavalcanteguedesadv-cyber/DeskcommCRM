@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { foraDaConta, montarRelatorio, periodosProntos, relatorioEmCsv, type LinhaDoRelatorio } from "./relatorio-de-leads";
+import {
+  agregar,
+  filtrarLinhas,
+  foraDaConta,
+  montarRelatorio,
+  periodosProntos,
+  relatorioEmCsv,
+  relatorioEmHtml,
+  type LinhaDoRelatorio,
+} from "./relatorio-de-leads";
 
 const base = (p: Partial<LinhaDoRelatorio>): LinhaDoRelatorio => ({
   id: Math.random().toString(36).slice(2),
@@ -57,8 +66,26 @@ describe("relatório de leads", () => {
 
   it("CSV abre no Excel em português", () => {
     const r = montarRelatorio({ inicio: "2026-11-01", fim: "2026-11-30" }, [base({ value_cents: 150050 })], [], etapas);
-    const csv = relatorioEmCsv(r);
+    const csv = relatorioEmCsv(r.linhas);
     expect(csv.startsWith("﻿Data;Nome")).toBe(true);
-    expect(csv).toContain("03/11/2026;Fulano;+5561999990000;DF;Sem origem informada;;Entrada;Em aberto;;1500,50");
+    expect(csv).toContain("03/11/2026;Fulano;+5561999990000;DF;Sem origem informada;;Área não informada;Entrada;Em aberto;;1500,50");
+  });
+
+  it("área pelo campo ou pela etiqueta, e o filtro refaz a conta", () => {
+    const criados = [
+      base({ custom_fields: { origem: "google_ads", area: "criminal" } }),
+      base({ custom_fields: { origem: "google_ads" }, tags: ["trabalhista"], contato: { name: "X", phone_number: "+5562988887777", tags: [] } }),
+      base({ custom_fields: { origem: "indicacao" }, status: "won", stage_id: "e2", value_cents: 100000 }),
+    ];
+    const r = montarRelatorio({ inicio: "2026-11-01", fim: "2026-11-30" }, criados, [], etapas);
+    expect(r.por_area.map((a) => a.chave).sort()).toEqual(["Criminal", "Trabalhista", "Área não informada"].sort());
+    const soGoogle = agregar(filtrarLinhas(r.linhas, { origem: "Google Ads" }), []);
+    expect(soGoogle.entraram).toBe(2);
+    expect(soGoogle.por_uf.map((u) => u.chave).sort()).toEqual(["DF", "GO"]);
+    expect(agregar(filtrarLinhas(r.linhas, { uf: "GO" }), []).entraram).toBe(1);
+    expect(r.por_dia).toEqual([{ chave: "2026-11-03", total: 3 }]);
+    const pagina = relatorioEmHtml(soGoogle, r.periodo, { origem: "Google Ads" }, r.linhas, "Escritório <X>");
+    expect(pagina).toContain("Filtros: Origem: Google Ads");
+    expect(pagina).toContain("Escritório &lt;X&gt;");
   });
 });

@@ -44,6 +44,16 @@ type Traducoes = Record<string, Partial<Record<Exclude<Idioma, "pt-BR">, string>
 
 export const DICIONARIO: Traducoes = {
   // Fork Cavalcante & Guedes: lateral do escritório, painel de respostas e relatório de leads.
+  "Escolha a área": { es: "Elige el área" },
+  "Estado (DDD)": { es: "Estado (DDD)" },
+  "Fechou": { es: "Cerró" },
+  "Filtrar por este item": { es: "Filtrar por este ítem" },
+  "Gerar PDF": { es: "Generar PDF" },
+  "Leads por dia": { es: "Leads por día" },
+  "Não fechou": { es: "No cerró" },
+  "O navegador bloqueou a janela do PDF. Libere pop-ups para este site e tente de novo.": { es: "El navegador bloqueó la ventana del PDF. Permite ventanas emergentes para este sitio e inténtalo de nuevo." },
+  "Por área do caso": { es: "Por área del caso" },
+  "Área do caso": { es: "Área del caso" },
   "A IA lê a conversa (inclusive os áudios transcritos) e monta o resumo. Usa um pouco de crédito de IA a cada clique.": { es: "La IA lee la conversación (incluidos los audios transcritos) y arma el resumen. Usa un poco de crédito de IA en cada clic." },
   "A numeração dos follow-ups fica no negócio. Inclua o contato no funil para usar.": { es: "La numeración de los seguimientos queda en el negocio. Incluye el contacto en el embudo para usarla." },
   "A proposta fica no negócio. Inclua o contato no funil para anotar.": { es: "La propuesta queda en el negocio. Incluye el contacto en el embudo para anotarla." },

@@ -919,7 +919,9 @@ export const NAV_CATALOG = [
     icon: "ChartBar",
     group: "analise",
     section: "Os números do período",
-    sidebar: true,
+    // Fork Cavalcante & Guedes: o menu está no teto da dobra (ver Sidebar.tsx),
+    // e o Relatório de leads tomou este lugar; Desempenho segue no hub de Análise.
+    sidebar: false,
   },
   {
     // O relatório quinzenal/mensal do escritório (fork Cavalcante & Guedes):
