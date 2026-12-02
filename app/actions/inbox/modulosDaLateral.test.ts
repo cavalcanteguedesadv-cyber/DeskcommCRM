@@ -19,7 +19,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CHAVE_DOS_MODULOS, MODULOS_DA_LATERAL, modulosPadrao } from "@/lib/inbox/modulos-da-lateral";
+import { CHAVE_DOS_MODULOS, MODULOS_DA_LATERAL, lateralDoEscritorio, modulosPadrao } from "@/lib/inbox/modulos-da-lateral";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -140,7 +140,7 @@ describe("#3008 — a preferência do usuário A não afeta a do B", () => {
     h.sessao = B;
     const doB = await carregarModulosDaLateral();
     expect(doB.ok).toBe(true);
-    expect(doB.modulos).toEqual(modulosPadrao());
+    expect(doB.modulos).toEqual(lateralDoEscritorio());
     expect(metadataDe(B)).toBeUndefined();
 
     // E a de A continua a que ele escolheu.
@@ -223,7 +223,7 @@ describe("#3008 — a leitura da lateral nunca devolve lista vazia", () => {
   it("sem sessão: o padrão, e `ok: false` para a tela saber que não leu", async () => {
     h.loadAuthUser.mockResolvedValue(null);
 
-    expect(await carregarModulosDaLateral()).toEqual({ ok: false, modulos: modulosPadrao() });
+    expect(await carregarModulosDaLateral()).toEqual({ ok: false, modulos: lateralDoEscritorio() });
   });
 
   it("falha de leitura do GoTrue: o padrão, nunca uma lateral sem módulo", async () => {
@@ -234,12 +234,12 @@ describe("#3008 — a leitura da lateral nunca devolve lista vazia", () => {
     const resposta = await carregarModulosDaLateral();
 
     expect(resposta.ok).toBe(false);
-    expect(resposta.modulos).toEqual(modulosPadrao());
+    expect(resposta.modulos).toEqual(lateralDoEscritorio());
   });
 
   it("metadata com lixo na chave devolve o padrão inteiro", async () => {
     h.metadata.set(A, { [CHAVE_DOS_MODULOS]: "acervo primeiro" });
 
-    expect(await carregarModulosDaLateral()).toEqual({ ok: true, modulos: modulosPadrao() });
+    expect(await carregarModulosDaLateral()).toEqual({ ok: true, modulos: lateralDoEscritorio() });
   });
 });

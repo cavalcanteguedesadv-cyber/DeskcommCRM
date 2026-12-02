@@ -10,7 +10,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
-import { PaperPlaneTilt } from "@/lib/ui/icons";
+import { Lightning, PaperPlaneTilt } from "@/lib/ui/icons";
 import { Button } from "@/components/ui/button";
 import { AttachMenu } from "@/components/inbox/composer/AttachMenu";
 import { AttachmentPreviewDialog } from "@/components/inbox/composer/AttachmentPreviewDialog";
@@ -27,6 +27,15 @@ import {
   type OpcaoDeMencao,
 } from "@/components/inbox/composer/MentionMenu";
 import { resolveSlash, TemplateMenu } from "@/components/inbox/composer/TemplateMenu";
+import { PainelDeRespostas } from "@/components/inbox/composer/PainelDeRespostas";
+import {
+  desfazer as desfazerTexto,
+  ehAtalhoDeDesfazer,
+  ehAtalhoDeRefazer,
+  novoHistorico,
+  refazer as refazerTexto,
+  registrarMudanca,
+} from "@/lib/inbox/historico-do-texto";
 import { useAssignableMembers } from "@/hooks/inbox/useAssignableMembers";
 import { useCreateNote } from "@/hooks/inbox/useCreateNote";
 import { useGruposDeRespostas, useMessageTemplates } from "@/hooks/inbox/useMessageTemplates";
@@ -205,6 +214,22 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
 ) {
   const t = useT();
   const [text, setText] = useState(initialDraft);
+  /**
+   * A PILHA DO Ctrl+Z (ver `lib/inbox/historico-do-texto`). Ref e não estado:
+   * registrar uma mudança não pode redesenhar o compositor de novo.
+   * `aplicandoHistorico` marca o `setText` que veio do próprio desfazer, para
+   * ele não virar um passo novo.
+   */
+  const historicoRef = useRef(novoHistorico(initialDraft));
+  const aplicandoHistorico = useRef(false);
+  useEffect(() => {
+    if (aplicandoHistorico.current) {
+      aplicandoHistorico.current = false;
+      return;
+    }
+    historicoRef.current = registrarMudanca(historicoRef.current, text, Date.now());
+  }, [text]);
+  const [painelDeRespostasAberto, setPainelDeRespostasAberto] = useState(false);
   // O aviso some no primeiro ENVIO: depois do clique o rascunho foi usado, e
   // deixar a faixa prometendo texto que já saiu seria mentira de tela.
   const [rascunhoUsado, setRascunhoUsado] = useState(false);
@@ -983,6 +1008,27 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    // Ctrl+Z / Ctrl+Y pela NOSSA pilha: a nativa não enxerga o que entrou por
+    // código (resposta rápida, emoji, rascunho), e ali o desfazer não voltava.
+    const passo = ehAtalhoDeDesfazer(e)
+      ? desfazerTexto(historicoRef.current)
+      : ehAtalhoDeRefazer(e)
+        ? refazerTexto(historicoRef.current)
+        : undefined;
+    if (passo !== undefined) {
+      e.preventDefault();
+      if (!passo) return;
+      historicoRef.current = passo.historico;
+      aplicandoHistorico.current = passo.texto !== text;
+      setMencoes((atual) => podarMencoesDaEdicao(text, passo.texto, atual));
+      setText(passo.texto);
+      const ta = e.currentTarget;
+      requestAnimationFrame(() => {
+        ta.selectionStart = ta.selectionEnd = passo.texto.length;
+        autoresize();
+      });
+      return;
+    }
     if (e.key === "Escape" && menuOpen) {
       setMenuDismissed(true);
       return;
@@ -1106,6 +1152,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             <ReplyReviewPanel conversationId={conversationId} disabled={isDisabled} />
           </div>
         )}
+        {painelDeRespostasAberto && <PainelDeRespostas
+          open={painelDeRespostasAberto}
+          onOpenChange={setPainelDeRespostasAberto}
+          templates={templates.data ?? []}
+          grupos={grupos.data ?? []}
+          contato={contato}
+          onUsar={escolherRecurso}
+        />}
         <TemplateMenu
           open={menuOpen}
           query={slash.query}
@@ -1290,6 +1344,21 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               });
             }}
           />
+          {/* RESPOSTAS RÁPIDAS em painel no centro da conversa: lista com busca
+              e grupos, texto completo antes de usar e edição sem sair daqui. */}
+          {mode === "reply" && (templates.data?.length ?? 0) > 0 && (
+            <button
+              type="button"
+              onClick={() => setPainelDeRespostasAberto(true)}
+              disabled={respostaBarrada}
+              title={t("Respostas rápidas")}
+              aria-label={t("Respostas rápidas")}
+              data-testid="abrir-painel-de-respostas"
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 lg:size-9"
+            >
+              <Lightning size={18} weight="regular" aria-hidden />
+            </button>
+          )}
           {/*
             O BOTÃO DE ÍCONE DA ASSISTÊNCIA (issue #3027) — "Sugerir resposta",
             o mesmo gesto do bloco, no lugar onde ele NÃO custa faixa nenhuma:
@@ -1345,6 +1414,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             rows={1}
+            // Corretor ortográfico do navegador, em português. O sublinhado
+            // vermelho e as sugestões (botão direito) vêm do próprio navegador.
+            spellCheck
+            lang="pt-BR"
+            autoCorrect="on"
             // O atalho saiu do placeholder e foi para o diálogo de atalhos (`?`)
             // e para o `title` aqui. Dois motivos, nesta ordem: ele some assim
             // que se digita a primeira letra — isto é, some justamente quando

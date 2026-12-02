@@ -13,6 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { useLoseLead } from "@/hooks/kanban/useUpdateLead";
+import { toast } from "sonner";
+import { encerrarConversasDoContato } from "@/lib/leads/encerrar-conversas-do-perdido";
 import { useMotivosDePerdaDoFunil } from "@/hooks/kanban/useMotivosDePerdaDoFunil";
 import { rotuloDoMotivoDePerda } from "@/lib/schemas/leads";
 import {
@@ -69,6 +71,9 @@ export function LoseLeadDialog({
   const [reasonCode, setReasonCode] = useState<string>("");
   const [otherText, setOtherText] = useState("");
   const mutation = useLoseLead(pipelineId);
+  // "Não fechou" encerra a conversa junto (pedido do escritório): ligado por
+  // padrão, e só no modo CARD — o lote escreve por outra rota.
+  const [encerrarConversa, setEncerrarConversa] = useState(true);
   // O diálogo vale para os DOIS modos: a escrita individual (card) ou a do
   // chamador (lote). "em voo" é a mutação individual OU o sinal externo.
   const emVoo = mutation.isPending || submitting;
@@ -130,7 +135,17 @@ export function LoseLeadDialog({
       if (onConfirm) {
         await onConfirm(finalReason);
       } else if (leadId) {
-        await mutation.mutateAsync({ leadId, lostReason: finalReason });
+        const res = await mutation.mutateAsync({ leadId, lostReason: finalReason });
+        const contatoDoNegocio = (res?.data as { contact_id?: string | null } | undefined)?.contact_id;
+        if (encerrarConversa && contatoDoNegocio) {
+          try {
+            const { fechadas, falharam } = await encerrarConversasDoContato(contatoDoNegocio);
+            if (fechadas > 0) toast.success(t("Negócio perdido e conversa encerrada."));
+            if (falharam > 0) toast.info(t("Uma conversa deste cliente não pôde ser encerrada (está com outra pessoa)."));
+          } catch {
+            toast.info(t("O negócio foi marcado como perdido, mas não consegui encerrar a conversa. Encerre pelo Inbox."));
+          }
+        }
       } else {
         return;
       }
@@ -219,6 +234,16 @@ export function LoseLeadDialog({
                 </p>
               )}
             </div>
+          )}
+          {leadId && !onConfirm && (
+            <label className="flex cursor-pointer items-center gap-2 text-sm" data-testid="perder-encerra-conversa">
+              <input
+                type="checkbox"
+                checked={encerrarConversa}
+                onChange={(e) => setEncerrarConversa(e.target.checked)}
+              />
+              {t("Encerrar também a conversa deste cliente no Inbox")}
+            </label>
           )}
         </div>
 

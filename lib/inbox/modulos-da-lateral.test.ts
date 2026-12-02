@@ -53,6 +53,11 @@ const LATERAL_DE_HOJE = [
   "pedidos",
   "atividade",
   "acervo",
+  "funil-do-escritorio",
+  "followups-do-escritorio",
+  "proposta",
+  "anotacoes",
+  "resumo-do-caso",
 ];
 
 const ids = (modulos: readonly ModuloDaLateral[]) => modulos.map((m) => m.id);

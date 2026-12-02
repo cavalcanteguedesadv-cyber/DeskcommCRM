@@ -78,6 +78,13 @@ export const MODULOS_DA_LATERAL = [
   "pedidos",
   "atividade",
   "acervo",
+  // Os blocos do escritório (fork Cavalcante & Guedes) — ver
+  // `components/inbox/lateral/BlocosDoEscritorio.tsx` e `lateralDoEscritorio()`.
+  "funil-do-escritorio",
+  "followups-do-escritorio",
+  "proposta",
+  "anotacoes",
+  "resumo-do-caso",
 ] as const;
 
 export type IdModuloDaLateral = (typeof MODULOS_DA_LATERAL)[number];
@@ -93,6 +100,11 @@ export const CHAVE_DOS_MODULOS = "modulos_da_lateral";
  */
 export const ROTULO_DO_MODULO: Record<IdModuloDaLateral, string> = {
   contato: "Contato",
+  "funil-do-escritorio": "Funil",
+  "followups-do-escritorio": "Follow-ups",
+  proposta: "Proposta",
+  anotacoes: "Anotações",
+  "resumo-do-caso": "Resumo do caso",
   "tags-do-contato": "Tags do contato",
   carteira: "Carteira",
   anuncio: "Anúncio de origem",
@@ -124,6 +136,29 @@ export interface ModuloDaLateral {
  */
 export function modulosPadrao(): ModuloDaLateral[] {
   return MODULOS_DA_LATERAL.map((id) => ({ id, visivel: true }));
+}
+
+/**
+ * A LATERAL DO ESCRITÓRIO (fork Cavalcante & Guedes) — o que abre para quem
+ * nunca personalizou. Os blocos do atendimento jurídico no alto, na ordem em
+ * que acontecem; o que o escritório não usa no dia a dia fica no catálogo,
+ * DESLIGADO, e volta pelo "Personalizar". `followup` e `leads` saem porque os
+ * blocos novos já os contêm (o automático da IA mora dentro de Follow-ups; a
+ * etapa e o "Abrir no funil", dentro de Funil).
+ */
+export function lateralDoEscritorio(): ModuloDaLateral[] {
+  const visiveis: IdModuloDaLateral[] = [
+    "contato",
+    "tags-do-contato",
+    "funil-do-escritorio",
+    "followups-do-escritorio",
+    "proposta",
+    "anotacoes",
+    "resumo-do-caso",
+    "anuncio",
+  ];
+  const resto = MODULOS_DA_LATERAL.filter((id) => !visiveis.includes(id));
+  return [...visiveis.map((id) => ({ id, visivel: true })), ...resto.map((id) => ({ id, visivel: false }))];
 }
 
 export function ehIdDeModulo(valor: unknown): valor is IdModuloDaLateral {
@@ -161,8 +196,11 @@ export const modulosDaLateralSchema = z
  * lista vazia: lateral sem módulo nenhum não é um estado que a tela saiba
  * desenhar.
  */
-export function normalizarModulos(entrada: unknown): ModuloDaLateral[] {
-  if (!Array.isArray(entrada)) return modulosPadrao();
+export function normalizarModulos(
+  entrada: unknown,
+  padrao: () => ModuloDaLateral[] = modulosPadrao,
+): ModuloDaLateral[] {
+  if (!Array.isArray(entrada)) return padrao();
 
   const vistos = new Set<IdModuloDaLateral>();
   const ordenados: ModuloDaLateral[] = [];
@@ -174,7 +212,7 @@ export function normalizarModulos(entrada: unknown): ModuloDaLateral[] {
     ordenados.push({ id: cru.id, visivel: cru.visivel !== false });
   }
 
-  if (ordenados.length === 0) return modulosPadrao();
+  if (ordenados.length === 0) return padrao();
 
   // Os que faltaram entram no FIM e VISÍVEIS: módulo novo no produto nasce
   // aparecendo, como nasceu para quem nunca configurou nada.
@@ -189,9 +227,14 @@ export function normalizarModulos(entrada: unknown): ModuloDaLateral[] {
  * já tem o objeto de metadata na mão — a tela, do `getUser`; a action, do
  * `updateUser` — e a leitura tolerante mora num lugar só.
  */
-export function lerModulosDaLateral(metadata: unknown): ModuloDaLateral[] {
-  if (typeof metadata !== "object" || metadata === null) return modulosPadrao();
-  return normalizarModulos((metadata as Record<string, unknown>)[CHAVE_DOS_MODULOS]);
+export function lerModulosDaLateral(
+  metadata: unknown,
+  padrao: () => ModuloDaLateral[] = modulosPadrao,
+): ModuloDaLateral[] {
+  if (typeof metadata !== "object" || metadata === null) return padrao();
+  const gravado = (metadata as Record<string, unknown>)[CHAVE_DOS_MODULOS];
+  if (gravado === undefined) return padrao();
+  return normalizarModulos(gravado, padrao);
 }
 
 /**

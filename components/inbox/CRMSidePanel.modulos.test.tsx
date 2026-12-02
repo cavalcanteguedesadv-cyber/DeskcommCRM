@@ -57,6 +57,11 @@ const LATERAL_DE_HOJE = [
   "pedidos",
   "atividade",
   "acervo",
+  "funil-do-escritorio",
+  "followups-do-escritorio",
+  "proposta",
+  "anotacoes",
+  "resumo-do-caso",
 ];
 
 /**
@@ -332,7 +337,7 @@ describe("#3008 — reordenar persiste", () => {
     await act(async () => {
       h.capturado.onDragEnd?.({
         draggableId: "acervo",
-        source: { droppableId: "modulos-da-lateral", index: LATERAL_DE_HOJE.length - 1 },
+        source: { droppableId: "modulos-da-lateral", index: LATERAL_DE_HOJE.indexOf("acervo") },
         destination: { droppableId: "modulos-da-lateral", index: 0 },
         reason: "DROP",
         type: "DEFAULT",

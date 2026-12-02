@@ -25,6 +25,7 @@ import { supportWriteError } from "@/lib/impersonate/support";
 import {
   CHAVE_DOS_MODULOS,
   lerModulosDaLateral,
+  lateralDoEscritorio,
   modulosDaLateralSchema,
   normalizarModulos,
   type ModuloDaLateral,
@@ -108,7 +109,7 @@ export async function carregarModulosDaLateral(): Promise<{
   modulos: ModuloDaLateral[];
 }> {
   const authUser = await loadAuthUser();
-  if (!authUser) return { ok: false, modulos: lerModulosDaLateral(undefined) };
+  if (!authUser) return { ok: false, modulos: lerModulosDaLateral(undefined, lateralDoEscritorio) };
 
   const supabase = await createClient();
   const { data, error } = await supabase.auth.getUser();
@@ -119,7 +120,7 @@ export async function carregarModulosDaLateral(): Promise<{
       user_id: authUser.id,
       error: error.message,
     });
-    return { ok: false, modulos: lerModulosDaLateral(undefined) };
+    return { ok: false, modulos: lerModulosDaLateral(undefined, lateralDoEscritorio) };
   }
-  return { ok: true, modulos: lerModulosDaLateral(data.user?.user_metadata ?? undefined) };
+  return { ok: true, modulos: lerModulosDaLateral(data.user?.user_metadata ?? undefined, lateralDoEscritorio) };
 }

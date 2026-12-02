@@ -922,6 +922,17 @@ export const NAV_CATALOG = [
     sidebar: true,
   },
   {
+    // O relatório quinzenal/mensal do escritório (fork Cavalcante & Guedes):
+    // origem, campanha, UF pelo DDD e conversão dos leads do período.
+    href: "/app/relatorio-de-leads",
+    label: "Relatório de leads",
+    description: "Leads da quinzena ou do mês por origem, campanha, estado e situação, com planilha.",
+    icon: "ChartBar",
+    group: "analise",
+    section: "Os números do período",
+    sidebar: true,
+  },
+  {
     // ── A porta do ALVO (#3025, fatia 1) ────────────────────────────────────
     //
     // Mora aqui, ao lado de Desempenho, porque é a metade que faltava da MESMA

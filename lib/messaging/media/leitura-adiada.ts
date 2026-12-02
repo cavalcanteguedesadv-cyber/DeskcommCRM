@@ -133,6 +133,8 @@ export const LEITORES_DA_DESCRICAO: Record<string, string> = {
   "app/api/v1/messages/_handler.ts": "token vivo | humano: só áudio",
   "lib/conversoes/valor-da-conversa.ts": "conexão de anúncio | venda pelo canal",
   "components/inbox/media/MediaRenderer.tsx": "humano: só áudio",
+  "lib/escritorio/resumo-do-caso.ts": "humano: só áudio",
+  "app/api/v1/contacts/[id]/resumo-do-caso/route.ts": "humano: só áudio",
   "lib/lgpd/export-collector.ts": "minimização",
   "lib/lgpd/pdf-renderer.tsx": "minimização",
   "app/api/v1/lgpd/requests/[id]/preview/route.ts": "minimização",

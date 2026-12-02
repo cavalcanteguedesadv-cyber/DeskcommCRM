@@ -1,0 +1,778 @@
+"use client";
+/**
+ * OS BLOCOS DO ESCRITÓRIO NA LATERAL DO INBOX.
+ *
+ * O painel padrão do produto mostra muita coisa que o escritório não usa e
+ * esconde o que ele usa o tempo todo. Estes cinco blocos são o atendimento do
+ * dia a dia, na ordem em que acontece:
+ *
+ *  1. FUNIL — a etapa com setas de avançar/voltar, origem e campanha do lead;
+ *  2. FOLLOW-UPS — a numeração dos follow-ups manuais (1º, 2º, 3º…) e o
+ *     automático da IA, no mesmo lugar;
+ *  3. PROPOSTA — honorários, entrada, parcelas e êxito, para não errar o valor
+ *     na reunião;
+ *  4. ANOTAÇÕES — o bloco de notas do atendimento, salvo sozinho;
+ *  5. RESUMO DO CASO — feito pela IA, só quando alguém pede.
+ *
+ * Funil, follow-ups e proposta são do NEGÓCIO (`crm_leads.custom_fields`,
+ * gravado pela mesma rota do quadro, que mescla no servidor). Anotações e
+ * resumo são do CONTATO, porque valem para o cliente inteiro.
+ */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { LoseLeadDialog } from "@/components/kanban/LoseLeadDialog";
+import { useT } from "@/hooks/i18n/useT";
+import { useEditLead } from "@/hooks/kanban/useUpdateLead";
+import { useBulkAction } from "@/hooks/kanban/useBulkAction";
+import { apiClient } from "@/lib/api/client";
+import { cn } from "@/lib/utils";
+import {
+  CHAVE_CAMPANHA,
+  CHAVE_FOLLOWUPS,
+  CHAVE_ORIGEM,
+  CHAVE_PROPOSTA,
+  CHAVE_ULTIMO_FOLLOWUP,
+  ORIGENS,
+  centavosParaReais,
+  lerFollowupsEnviados,
+  lerProposta,
+  ordinal,
+  reaisParaCentavos,
+  type PropostaDoNegocio,
+} from "@/lib/escritorio/campos-do-escritorio";
+
+export interface NegocioDaLateral {
+  id: string;
+  title: string;
+  status: string;
+  pipeline_id: string;
+  stage_id?: string;
+  value_cents: number | null;
+  custom_fields: Record<string, unknown> | null;
+  etapas_do_funil?: Array<{ id: string; name: string; is_won: boolean; is_lost: boolean }>;
+  motivos_de_perda?: string[];
+}
+
+function Titulo({ children, extra }: { children: ReactNode; extra?: ReactNode }) {
+  return (
+    <div className="mb-2 flex items-center justify-between gap-2">
+      <h3 className="text-xs font-semibold tracking-wide text-text uppercase">{children}</h3>
+      {extra}
+    </div>
+  );
+}
+
+function SemNegocio({ texto }: { texto: string }) {
+  return <p className="rounded-md border border-dashed border-border p-2 text-xs text-muted-foreground">{texto}</p>;
+}
+
+function dataCurta(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+/* ───────────────────────── 1. FUNIL ───────────────────────── */
+
+export function FunilDoEscritorio({
+  negocio,
+  somenteLeitura,
+  onSalvo,
+}: {
+  negocio: NegocioDaLateral | null;
+  somenteLeitura: boolean;
+  onSalvo: () => void;
+}) {
+  const t = useT();
+  const mover = useBulkAction(negocio?.pipeline_id ?? "");
+  const editar = useEditLead(negocio?.pipeline_id ?? "");
+  const [perdendo, setPerdendo] = useState(false);
+  const campos = negocio?.custom_fields ?? {};
+  const [campanha, setCampanha] = useState(String(campos[CHAVE_CAMPANHA] ?? ""));
+  useEffect(() => setCampanha(String(negocio?.custom_fields?.[CHAVE_CAMPANHA] ?? "")), [negocio?.id, negocio?.custom_fields]);
+
+  if (!negocio) {
+    return (
+      <section data-testid="lateral-funil">
+        <Titulo>{t("Funil")}</Titulo>
+        <SemNegocio texto={t("Este contato não está no funil. Use o botão Novo negócio, no bloco do contato, para incluir.")} />
+      </section>
+    );
+  }
+
+  const etapas = negocio.etapas_do_funil ?? [];
+  const abertas = etapas.filter((e) => !e.is_won && !e.is_lost);
+  const ganho = etapas.find((e) => e.is_won);
+  const perda = etapas.find((e) => e.is_lost);
+  const atual = etapas.find((e) => e.id === negocio.stage_id);
+  const idx = abertas.findIndex((e) => e.id === negocio.stage_id);
+  const anterior = idx > 0 ? abertas[idx - 1] : null;
+  // Fora das etapas abertas (ganho/perdido): avançar reabre na primeira.
+  const proxima = idx >= 0 ? (abertas[idx + 1] ?? null) : (abertas[0] ?? null);
+  const ocupado = mover.isPending || editar.isPending;
+
+  async function irPara(stageId: string | undefined) {
+    if (!negocio || !stageId || stageId === negocio.stage_id) return;
+    if (etapas.find((e) => e.id === stageId)?.is_lost) {
+      setPerdendo(true);
+      return;
+    }
+    try {
+      await mover.mutateAsync({ action: "move", lead_ids: [negocio.id], params: { stage_id: stageId } });
+      onSalvo();
+    } catch {
+      /* o hook já avisou */
+    }
+  }
+
+  async function gravarCampos(patch: Record<string, unknown>) {
+    if (!negocio) return;
+    try {
+      await editar.mutateAsync({ leadId: negocio.id, patch: { custom_fields: patch } });
+      onSalvo();
+    } catch {
+      /* o hook já avisou */
+    }
+  }
+
+  const origem = typeof campos[CHAVE_ORIGEM] === "string" ? (campos[CHAVE_ORIGEM] as string) : "";
+
+  return (
+    <section data-testid="lateral-funil">
+      <Titulo
+        extra={
+          <Link
+            href={`/app/pipelines/${negocio.pipeline_id}?lead=${negocio.id}`}
+            className="text-[11px] text-muted-foreground underline"
+          >
+            {t("Abrir no funil")}
+          </Link>
+        }
+      >
+        {t("Funil")}
+      </Titulo>
+
+      <div className="rounded-lg border border-border p-2.5">
+        <p className="text-center text-sm font-semibold" data-testid="lateral-funil-etapa">
+          {atual?.name ?? t("Sem etapa")}
+          {negocio.status === "won" && <span className="ml-1 text-xs font-normal text-success">✓</span>}
+          {negocio.status === "lost" && <span className="ml-1 text-xs font-normal text-muted-foreground">({t("perdido")})</span>}
+        </p>
+        {/* A trilha: um traço por etapa aberta, aceso até a atual. */}
+        <div className="mt-2 flex gap-1" aria-hidden>
+          {abertas.map((e, i) => (
+            <span
+              key={e.id}
+              title={e.name}
+              className={cn("h-1.5 flex-1 rounded-full", idx >= 0 && i <= idx ? "bg-accent" : "bg-muted")}
+            />
+          ))}
+        </div>
+        <div className="mt-2 flex items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8 flex-1 px-1 text-xs"
+            disabled={somenteLeitura || ocupado || !anterior}
+            onClick={() => void irPara(anterior?.id)}
+            title={anterior ? `${t("Voltar para")} ${anterior.name}` : undefined}
+            data-testid="lateral-funil-voltar"
+          >
+            ← {anterior?.name ?? t("Voltar")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="h-8 flex-1 px-1 text-xs"
+            disabled={somenteLeitura || ocupado || !proxima}
+            onClick={() => void irPara(proxima?.id)}
+            title={proxima ? `${t("Avançar para")} ${proxima.name}` : undefined}
+            data-testid="lateral-funil-avancar"
+          >
+            {proxima?.name ?? t("Avançar")} →
+          </Button>
+        </div>
+        <div className="mt-1.5 flex gap-1.5">
+          {ganho && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 flex-1 border border-success/40 text-xs text-success"
+              disabled={somenteLeitura || ocupado || negocio.stage_id === ganho.id}
+              onClick={() => void irPara(ganho.id)}
+            >
+              {ganho.name}
+            </Button>
+          )}
+          {perda && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 flex-1 border border-border text-xs"
+              disabled={somenteLeitura || ocupado || negocio.stage_id === perda.id}
+              onClick={() => setPerdendo(true)}
+            >
+              {perda.name}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-2 space-y-2">
+        <label className="block text-[11px] font-medium text-muted-foreground" htmlFor={`origem-${negocio.id}`}>
+          {t("Origem do lead")}
+        </label>
+        <Select
+          value={origem || undefined}
+          onValueChange={(v) => void gravarCampos({ [CHAVE_ORIGEM]: v })}
+          disabled={somenteLeitura || ocupado}
+        >
+          <SelectTrigger id={`origem-${negocio.id}`} className={cn("h-8 w-full text-xs", !origem && "border-warning")}>
+            <SelectValue placeholder={t("Escolha de onde veio")} />
+          </SelectTrigger>
+          <SelectContent>
+            {ORIGENS.map((o) => (
+              <SelectItem key={o.value} value={o.value} className="text-xs">
+                {o.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <label className="block text-[11px] font-medium text-muted-foreground" htmlFor={`campanha-${negocio.id}`}>
+          {t("Campanha / quem indicou")}
+        </label>
+        <Input
+          id={`campanha-${negocio.id}`}
+          value={campanha}
+          onChange={(e) => setCampanha(e.target.value)}
+          onBlur={() => {
+            if (campanha.trim() !== String(campos[CHAVE_CAMPANHA] ?? "").trim()) {
+              void gravarCampos({ [CHAVE_CAMPANHA]: campanha.trim() });
+            }
+          }}
+          placeholder={t("Ex.: Criminal Google, indicação do Dr. Fulano")}
+          disabled={somenteLeitura}
+          className="h-8 text-xs"
+        />
+      </div>
+
+      <LoseLeadDialog
+        open={perdendo}
+        onOpenChange={setPerdendo}
+        leadId={negocio.id}
+        leadLabel={negocio.title}
+        pipelineId={negocio.pipeline_id}
+        onPerdido={onSalvo}
+        motivos={negocio.motivos_de_perda}
+      />
+    </section>
+  );
+}
+
+/* ───────────────────────── 2. FOLLOW-UPS ───────────────────────── */
+
+export function FollowUpsDoEscritorio({
+  negocio,
+  somenteLeitura,
+  onSalvo,
+  automatico,
+}: {
+  negocio: NegocioDaLateral | null;
+  somenteLeitura: boolean;
+  onSalvo: () => void;
+  /** O bloco do follow-up automático da IA (`FollowupDoContato`). */
+  automatico: ReactNode;
+}) {
+  const t = useT();
+  const editar = useEditLead(negocio?.pipeline_id ?? "");
+  const enviados = lerFollowupsEnviados(negocio?.custom_fields);
+  const ultimo = negocio?.custom_fields?.[CHAVE_ULTIMO_FOLLOWUP] as string | undefined;
+
+  async function mudar(novo: number) {
+    if (!negocio) return;
+    const valor = Math.max(0, novo);
+    try {
+      await editar.mutateAsync({
+        leadId: negocio.id,
+        patch: {
+          custom_fields: {
+            [CHAVE_FOLLOWUPS]: valor,
+            // Só o AVANÇO marca a data: voltar o número é correção, não envio.
+            ...(valor > enviados ? { [CHAVE_ULTIMO_FOLLOWUP]: new Date().toISOString() } : {}),
+          },
+        },
+      });
+      if (valor > enviados) toast.success(t("{n} follow-up marcado como enviado.").replace("{n}", ordinal(valor)));
+      onSalvo();
+    } catch {
+      /* o hook já avisou */
+    }
+  }
+
+  return (
+    <section data-testid="lateral-followups">
+      <Titulo>{t("Follow-ups")}</Titulo>
+      {!negocio ? (
+        <SemNegocio texto={t("A numeração dos follow-ups fica no negócio. Inclua o contato no funil para usar.")} />
+      ) : (
+        <div className="rounded-lg border border-border p-2.5">
+          <div className="flex items-center gap-1" aria-hidden>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <span
+                key={n}
+                className={cn(
+                  "flex h-6 flex-1 items-center justify-center rounded-md text-[11px] font-semibold tabular-nums",
+                  n <= enviados ? "bg-accent text-accent-foreground" : n === enviados + 1 ? "border border-accent text-accent" : "bg-muted text-muted-foreground",
+                )}
+              >
+                {ordinal(n)}
+              </span>
+            ))}
+          </div>
+          <p className="mt-2 text-xs" data-testid="lateral-followups-status">
+            {enviados === 0
+              ? t("Nenhum follow-up enviado ainda.")
+              : t("Último enviado: {n}").replace("{n}", ordinal(enviados))}
+            {ultimo && <span className="text-muted-foreground"> · {dataCurta(ultimo)}</span>}
+          </p>
+          <div className="mt-2 flex gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 px-2 text-xs"
+              disabled={somenteLeitura || editar.isPending || enviados === 0}
+              onClick={() => void mudar(enviados - 1)}
+              title={t("Voltar a numeração")}
+              aria-label={t("Voltar a numeração")}
+            >
+              ←
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 flex-1 text-xs"
+              disabled={somenteLeitura || editar.isPending}
+              onClick={() => void mudar(enviados + 1)}
+              data-testid="lateral-followups-marcar"
+            >
+              {t("Enviei o {n} follow-up").replace("{n}", ordinal(enviados + 1))}
+            </Button>
+          </div>
+        </div>
+      )}
+      <div className="mt-2">{automatico}</div>
+    </section>
+  );
+}
+
+/* ───────────────────────── 3. PROPOSTA ───────────────────────── */
+
+export function PropostaDoEscritorio({
+  negocio,
+  somenteLeitura,
+  onSalvo,
+}: {
+  negocio: NegocioDaLateral | null;
+  somenteLeitura: boolean;
+  onSalvo: () => void;
+}) {
+  const t = useT();
+  const editar = useEditLead(negocio?.pipeline_id ?? "");
+  const salva = useMemo(() => lerProposta(negocio?.custom_fields), [negocio?.custom_fields]);
+  const temProposta = Object.values(salva).some((v) => v !== null && v !== undefined && v !== "");
+  const [editando, setEditando] = useState(false);
+  const [f, setF] = useState(() => paraFormulario(salva, negocio?.value_cents ?? null));
+
+  useEffect(() => {
+    setEditando(false);
+    setF(paraFormulario(lerProposta(negocio?.custom_fields), negocio?.value_cents ?? null));
+  }, [negocio?.id, negocio?.custom_fields, negocio?.value_cents]);
+
+  if (!negocio) {
+    return (
+      <section data-testid="lateral-proposta">
+        <Titulo>{t("Proposta")}</Titulo>
+        <SemNegocio texto={t("A proposta fica no negócio. Inclua o contato no funil para anotar.")} />
+      </section>
+    );
+  }
+
+  async function salvar() {
+    if (!negocio) return;
+    const proposta: PropostaDoNegocio = {
+      total_cents: reaisParaCentavos(f.total),
+      entrada_cents: reaisParaCentavos(f.entrada),
+      parcelas: f.parcelas.trim() ? Math.max(0, Math.floor(Number(f.parcelas))) || null : null,
+      parcela_cents: reaisParaCentavos(f.parcela),
+      exito_percentual: f.exito.trim() ? Number(f.exito.replace(",", ".")) || null : null,
+      data: f.data || null,
+      observacoes: f.observacoes.trim() || null,
+    };
+    try {
+      await editar.mutateAsync({
+        leadId: negocio.id,
+        patch: {
+          custom_fields: { [CHAVE_PROPOSTA]: proposta },
+          // O total vira o VALOR do negócio: é ele que soma no funil e no relatório.
+          ...(proposta.total_cents !== null ? { value_cents: proposta.total_cents } : {}),
+        },
+      });
+      toast.success(t("Proposta salva."));
+      setEditando(false);
+      onSalvo();
+    } catch {
+      /* o hook já avisou */
+    }
+  }
+
+  const campo = (rotulo: string, chave: keyof typeof f, props: Record<string, unknown> = {}) => (
+    <label className="block">
+      <span className="text-[11px] font-medium text-muted-foreground">{rotulo}</span>
+      <Input
+        value={f[chave]}
+        onChange={(e) => setF((d) => ({ ...d, [chave]: e.target.value }))}
+        className="mt-0.5 h-8 text-xs"
+        {...props}
+      />
+    </label>
+  );
+
+  return (
+    <section data-testid="lateral-proposta">
+      <Titulo
+        extra={
+          !editando && !somenteLeitura ? (
+            <button type="button" className="text-[11px] text-muted-foreground underline" onClick={() => setEditando(true)}>
+              {temProposta ? t("Editar") : t("Anotar proposta")}
+            </button>
+          ) : null
+        }
+      >
+        {t("Proposta")}
+      </Titulo>
+
+      {editando ? (
+        <div className="space-y-2 rounded-lg border border-border p-2.5">
+          {campo(t("Honorários totais (R$)"), "total", { inputMode: "decimal", placeholder: "0,00" })}
+          <div className="grid grid-cols-2 gap-2">
+            {campo(t("Entrada (R$)"), "entrada", { inputMode: "decimal", placeholder: "0,00" })}
+            {campo(t("Êxito (%)"), "exito", { inputMode: "decimal", placeholder: "Ex.: 30" })}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {campo(t("Parcelas (quantidade)"), "parcelas", { inputMode: "numeric", placeholder: "Ex.: 5" })}
+            {campo(t("Valor da parcela (R$)"), "parcela", { inputMode: "decimal", placeholder: "0,00" })}
+          </div>
+          {campo(t("Data da proposta"), "data", { type: "date" })}
+          <label className="block">
+            <span className="text-[11px] font-medium text-muted-foreground">{t("Observações")}</span>
+            <textarea
+              value={f.observacoes}
+              onChange={(e) => setF((d) => ({ ...d, observacoes: e.target.value }))}
+              rows={3}
+              spellCheck
+              lang="pt-BR"
+              className="mt-0.5 w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-xs focus:ring-1 focus:ring-ring focus:outline-hidden"
+              placeholder={t("Ex.: desconto à vista, inclui recurso, custas por conta do cliente")}
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setEditando(false)}>
+              {t("Cancelar")}
+            </Button>
+            <Button size="sm" className="h-7 text-xs" onClick={() => void salvar()} disabled={editar.isPending}>
+              {editar.isPending ? t("Salvando…") : t("Salvar proposta")}
+            </Button>
+          </div>
+        </div>
+      ) : temProposta ? (
+        <dl className="space-y-1 rounded-lg border border-border p-2.5 text-xs" data-testid="lateral-proposta-resumo">
+          {salva.total_cents != null && (
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted-foreground">{t("Honorários")}</dt>
+              <dd className="text-sm font-semibold">R$ {centavosParaReais(salva.total_cents)}</dd>
+            </div>
+          )}
+          {salva.entrada_cents != null && (
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted-foreground">{t("Entrada")}</dt>
+              <dd>R$ {centavosParaReais(salva.entrada_cents)}</dd>
+            </div>
+          )}
+          {salva.parcelas != null && (
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted-foreground">{t("Parcelas")}</dt>
+              <dd>
+                {salva.parcelas}x{salva.parcela_cents != null ? ` R$ ${centavosParaReais(salva.parcela_cents)}` : ""}
+              </dd>
+            </div>
+          )}
+          {salva.exito_percentual != null && (
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted-foreground">{t("Êxito")}</dt>
+              <dd>{salva.exito_percentual}%</dd>
+            </div>
+          )}
+          {salva.data && (
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted-foreground">{t("Passada em")}</dt>
+              <dd>{salva.data.split("-").reverse().join("/")}</dd>
+            </div>
+          )}
+          {salva.observacoes && <p className="border-t border-border pt-1 whitespace-pre-wrap wrap-anywhere">{salva.observacoes}</p>}
+        </dl>
+      ) : (
+        <SemNegocio texto={t("Nenhuma proposta anotada.")} />
+      )}
+    </section>
+  );
+}
+
+function paraFormulario(p: PropostaDoNegocio, valorDoNegocio: number | null) {
+  return {
+    total: centavosParaReais(p.total_cents ?? valorDoNegocio),
+    entrada: centavosParaReais(p.entrada_cents),
+    parcelas: p.parcelas != null ? String(p.parcelas) : "",
+    parcela: centavosParaReais(p.parcela_cents),
+    exito: p.exito_percentual != null ? String(p.exito_percentual).replace(".", ",") : "",
+    data: p.data ?? "",
+    observacoes: p.observacoes ?? "",
+  };
+}
+
+/* ───────────────────────── 4. ANOTAÇÕES / 5. RESUMO ───────────────────────── */
+
+interface PainelDoContato {
+  anotacoes: string;
+  resumo_do_caso: { texto: string; gerado_em: string; mensagens: number } | null;
+}
+
+function usePainelDoContato(contactId: string | null) {
+  const [dados, setDados] = useState<PainelDoContato | null>(null);
+  const [erro, setErro] = useState(false);
+  useEffect(() => {
+    setDados(null);
+    setErro(false);
+    if (!contactId) return;
+    let cancelado = false;
+    apiClient
+      .get<{ data: PainelDoContato }>(`/api/v1/contacts/${contactId}/painel-do-escritorio`)
+      .then((r) => {
+        if (!cancelado) setDados(r.data);
+      })
+      .catch(() => {
+        if (!cancelado) setErro(true);
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [contactId]);
+  return { dados, setDados, erro };
+}
+
+export function AnotacoesDoEscritorio({ contactId, somenteLeitura }: { contactId: string | null; somenteLeitura: boolean }) {
+  const t = useT();
+  const { dados, erro } = usePainelDoContato(contactId);
+  const [texto, setTexto] = useState("");
+  const [estado, setEstado] = useState<"parado" | "salvando" | "salvo" | "erro">("parado");
+  const [salvoEm, setSalvoEm] = useState<string | null>(null);
+  const ultimoGravado = useRef("");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const contatoDoTexto = useRef<string | null>(null);
+  const textoAtual = useRef(texto);
+  useEffect(() => {
+    textoAtual.current = texto;
+  }, [texto]);
+
+  useEffect(() => {
+    if (dados) {
+      setTexto(dados.anotacoes ?? "");
+      ultimoGravado.current = dados.anotacoes ?? "";
+      contatoDoTexto.current = contactId;
+      setEstado("parado");
+    }
+  }, [dados, contactId]);
+
+  async function gravar(valor: string, alvo: string | null) {
+    if (!alvo || valor === ultimoGravado.current) return;
+    setEstado("salvando");
+    try {
+      await apiClient.patch(`/api/v1/contacts/${alvo}/painel-do-escritorio`, { anotacoes: valor });
+      ultimoGravado.current = valor;
+      setEstado("salvo");
+      setSalvoEm(new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
+    } catch {
+      setEstado("erro");
+    }
+  }
+
+  // Salva sozinho 1,2s depois de parar de digitar; e salva o que ficou ao trocar
+  // de conversa (o efeito de limpeza grava no contato DO TEXTO, não no novo).
+  useEffect(() => {
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, []);
+  useEffect(() => {
+    const alvo = contatoDoTexto.current;
+    return () => {
+      if (timer.current) {
+        clearTimeout(timer.current);
+        timer.current = null;
+        void gravar(textoAtual.current, alvo);
+      }
+    };
+  }, [contactId]);
+  if (!contactId) return null;
+
+  return (
+    <section data-testid="lateral-anotacoes">
+      <Titulo
+        extra={
+          <span className="text-[11px] text-muted-foreground" aria-live="polite">
+            {estado === "salvando" ? t("Salvando…") : estado === "salvo" ? `${t("Salvo")} ${salvoEm ?? ""}` : estado === "erro" ? t("Não salvou") : ""}
+          </span>
+        }
+      >
+        {t("Anotações")}
+      </Titulo>
+      {erro ? (
+        <p className="text-xs text-muted-foreground">{t("Não consegui carregar as anotações.")}</p>
+      ) : (
+        <textarea
+          value={texto}
+          onChange={(e) => {
+            const valor = e.target.value;
+            setTexto(valor);
+            if (timer.current) clearTimeout(timer.current);
+            const alvo = contatoDoTexto.current;
+            timer.current = setTimeout(() => {
+              timer.current = null;
+              void gravar(valor, alvo);
+            }, 1200);
+          }}
+          onBlur={() => {
+            if (timer.current) {
+              clearTimeout(timer.current);
+              timer.current = null;
+            }
+            void gravar(texto, contatoDoTexto.current);
+          }}
+          disabled={somenteLeitura || dados === null}
+          rows={7}
+          spellCheck
+          lang="pt-BR"
+          placeholder={dados === null ? t("Carregando…") : t("Anote aqui o que o cliente contar durante a conversa. Salva sozinho.")}
+          className="w-full resize-y rounded-lg border border-input bg-amber-50/40 px-2.5 py-2 text-xs leading-relaxed focus:ring-1 focus:ring-ring focus:outline-hidden dark:bg-transparent"
+          data-testid="lateral-anotacoes-campo"
+        />
+      )}
+    </section>
+  );
+}
+
+/** `**Título:** texto` vira título em negrito; o resto é texto puro. */
+function TextoDoResumo({ texto }: { texto: string }) {
+  return (
+    <div className="space-y-1.5 text-xs leading-relaxed">
+      {texto.split(/\n+/).map((linha, i) => {
+        const partes = linha.split(/(\*\*[^*]+\*\*)/g).filter(Boolean);
+        return (
+          <p key={i}>
+            {partes.map((p, j) =>
+              p.startsWith("**") && p.endsWith("**") ? (
+                <strong key={j} className="font-semibold">
+                  {p.slice(2, -2)}
+                </strong>
+              ) : (
+                <span key={j}>{p}</span>
+              ),
+            )}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ResumoDoCasoDoEscritorio({ contactId, somenteLeitura }: { contactId: string | null; somenteLeitura: boolean }) {
+  const t = useT();
+  const { dados, setDados, erro } = usePainelDoContato(contactId);
+  const [gerando, setGerando] = useState(false);
+  const [aberto, setAberto] = useState(true);
+
+  if (!contactId) return null;
+  const resumo = dados?.resumo_do_caso ?? null;
+
+  async function gerar() {
+    if (!contactId) return;
+    setGerando(true);
+    try {
+      const r = await apiClient.post<{ data: NonNullable<PainelDoContato["resumo_do_caso"]> }>(
+        `/api/v1/contacts/${contactId}/resumo-do-caso`,
+        {},
+      );
+      setDados((d) => ({ anotacoes: d?.anotacoes ?? "", resumo_do_caso: r.data }));
+      setAberto(true);
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : t("Não foi possível gerar o resumo agora."));
+    } finally {
+      setGerando(false);
+    }
+  }
+
+  return (
+    <section data-testid="lateral-resumo">
+      <Titulo
+        extra={
+          resumo ? (
+            <button type="button" className="text-[11px] text-muted-foreground underline" onClick={() => setAberto((v) => !v)}>
+              {aberto ? t("Recolher") : t("Mostrar")}
+            </button>
+          ) : null
+        }
+      >
+        {t("Resumo do caso")}
+      </Titulo>
+      {erro && <p className="text-xs text-muted-foreground">{t("Não consegui carregar o resumo.")}</p>}
+      {resumo && aberto && (
+        <div className="rounded-lg border border-border p-2.5">
+          <TextoDoResumo texto={resumo.texto} />
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            {t("Gerado em {data}, a partir de {n} mensagens.")
+              .replace("{data}", dataCurta(resumo.gerado_em))
+              .replace("{n}", String(resumo.mensagens))}
+          </p>
+        </div>
+      )}
+      {!somenteLeitura && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="mt-2 h-8 w-full text-xs"
+          disabled={gerando || dados === null}
+          onClick={() => void gerar()}
+          data-testid="lateral-resumo-gerar"
+        >
+          {gerando ? t("Lendo a conversa…") : resumo ? t("Atualizar resumo com as mensagens novas") : t("Gerar resumo do caso com IA")}
+        </Button>
+      )}
+      {!resumo && !gerando && (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          {t("A IA lê a conversa (inclusive os áudios transcritos) e monta o resumo. Usa um pouco de crédito de IA a cada clique.")}
+        </p>
+      )}
+    </section>
+  );
+}

@@ -1385,6 +1385,10 @@ export const AUDIT_ACTIONS = [
   // A marca foi removida: só limpa `ai_opt_out`; a conversa segue com a trava
   // de handoff de quem a pôs.
   "contacts.always_human_unmarked",
+  // Painel do escritório na lateral do Inbox: anotações do atendimento e o
+  // resumo do caso gerado pela IA, guardados no `custom_fields` do contato.
+  "contacts.anotacoes_atualizadas",
+  "contacts.resumo_do_caso_gerado",
   // B1 (spec 24): a prévia da abordagem de prospecção foi GRAVADA no candidato
   // (`data.previa`) para o tick reusar — deixou de ser somente leitura, logo
   // tem trilha. `resource_id` = o candidato; o TEXTO não entra no metadata.

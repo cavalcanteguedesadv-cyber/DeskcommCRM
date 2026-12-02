@@ -34,6 +34,13 @@ import { ConversationTagsEditor } from "./ConversationTagsEditor";
 import { ContactTagsEditor } from "./ContactTagsEditor";
 import { TarefasDaDemanda } from "./TarefasDaDemanda";
 import { FollowupDoContato } from "./FollowupDoContato";
+import {
+  AnotacoesDoEscritorio,
+  FollowUpsDoEscritorio,
+  FunilDoEscritorio,
+  PropostaDoEscritorio,
+  ResumoDoCasoDoEscritorio,
+} from "./lateral/BlocosDoEscritorio";
 import { DialogoDosModulos } from "./DialogoDosModulos";
 import {
   modulosPadrao,
@@ -1021,6 +1028,15 @@ export function CRMSidePanel({
    * mesma tela.
    */
   const negocioAtivo = (leads ?? []).find((l) => l.id === negocioAtivoId) ?? leads?.[0] ?? null;
+  /**
+   * O negócio dos BLOCOS DO ESCRITÓRIO: o escolhido no editor, senão o primeiro
+   * AINDA ABERTO (o atendimento em curso), senão o mais recente.
+   */
+  const negocioDoEscritorio =
+    (leadAtivoId ? (leads ?? []).find((l) => l.id === leadAtivoId) : undefined) ??
+    (leads ?? []).find((l) => l.status === "open") ??
+    leads?.[0] ??
+    null;
 
   /**
    * RECOLHIDO (issue #3004): só o trilho, com o botão de expandir. Sem o
@@ -1123,6 +1139,49 @@ export function CRMSidePanel({
         </Card>
       </section>
     ),
+
+    /* OS BLOCOS DO ESCRITÓRIO (fork Cavalcante & Guedes): o atendimento do dia
+       a dia, na ordem em que acontece. Ver `lateral/BlocosDoEscritorio.tsx`. */
+    "funil-do-escritorio": sectionsLoading ? (
+      <Skeleton className="h-28 w-full" />
+    ) : (
+      <FunilDoEscritorio key={`funil-${negocioDoEscritorio?.id ?? "nenhum"}`} negocio={negocioDoEscritorio} somenteLeitura={readonly} onSalvo={recarregar} />
+    ),
+    "followups-do-escritorio": sectionsLoading ? (
+      <Skeleton className="h-20 w-full" />
+    ) : (
+      <FollowUpsDoEscritorio
+        negocio={negocioDoEscritorio}
+        somenteLeitura={readonly}
+        onSalvo={recarregar}
+        automatico={
+          // O bloco avulso "Follow-up" ligado já mostra o automático: não repetir.
+          contactId && !contact?.is_anonymized && !modulos.some((m) => m.id === "followup" && m.visivel) ? (
+            <FollowupDoContato
+              contactId={contactId}
+              conversationId={conversation?.id ?? null}
+              somenteLeitura={Boolean(user.support)}
+              podeParar={
+                !readonly && ((user.is_platform_admin && !user.support) || roleAtLeast(activeOrg?.role, "manager"))
+              }
+            />
+          ) : null
+        }
+      />
+    ),
+    proposta: sectionsLoading ? (
+      <Skeleton className="h-16 w-full" />
+    ) : (
+      <PropostaDoEscritorio negocio={negocioDoEscritorio} somenteLeitura={readonly} onSalvo={recarregar} />
+    ),
+    anotacoes:
+      contactId && !contact?.is_anonymized ? (
+        <AnotacoesDoEscritorio key={`anot-${contactId}`} contactId={contactId} somenteLeitura={readonly} />
+      ) : null,
+    "resumo-do-caso":
+      contactId && !contact?.is_anonymized ? (
+        <ResumoDoCasoDoEscritorio key={`resumo-${contactId}`} contactId={contactId} somenteLeitura={readonly} />
+      ) : null,
 
     /*
       TAGS DO CONTATO (#3008): bloco próprio, e não mais dentro do cartão do
