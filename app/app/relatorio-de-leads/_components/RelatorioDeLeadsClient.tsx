@@ -7,7 +7,7 @@
  * conta é refeita pela MESMA `agregar` do servidor.
  */
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import {
   SITUACAO,
   TAGS_FORA_DO_RELATORIO,
   agregar,
+  campanhasDas,
   diaEmBrasilia,
   filtrarLinhas,
   periodosProntos,
@@ -43,6 +44,12 @@ export function RelatorioDeLeadsClient() {
   const [escolha, setEscolha] = useState<string>("quinzena-atual");
   const [livre, setLivre] = useState({ inicio: prontos[2]!.inicio, fim: prontos[2]!.fim });
   const [filtros, setFiltros] = useState<FiltrosDoRelatorio>({});
+  // Para a agência (Vkron): sem nome e telefone de cliente. Ligado por padrão:
+  // a agência mede a campanha e não precisa saber quem é o cliente (LGPD).
+  const [semDadosPessoais, setSemDadosPessoais] = useState(true);
+  const [mostrarTirados, setMostrarTirados] = useState(false);
+  const [mexendo, setMexendo] = useState<string | null>(null);
+  const qc = useQueryClient();
   const periodo = escolha === "livre" ? livre : (prontos.find((p) => p.id === escolha) ?? prontos[0]!);
 
   const q = useQuery({
@@ -57,12 +64,30 @@ export function RelatorioDeLeadsClient() {
 
   const linhas = useMemo(() => (cheio ? filtrarLinhas(cheio.linhas, filtros) : []), [cheio, filtros]);
   const ganhos = useMemo(() => (cheio ? filtrarLinhas(cheio.ganhos, filtros) : []), [cheio, filtros]);
+  const linhasDaLista = useMemo(
+    () => (cheio ? filtrarLinhas(cheio.linhas, filtros, mostrarTirados) : []),
+    [cheio, filtros, mostrarTirados],
+  );
+  const tirados = cheio ? cheio.linhas.filter((l) => l.excluido).length : 0;
+
+  async function tirarOuDevolver(id: string, tirar: boolean) {
+    setMexendo(id);
+    try {
+      await apiClient.patch(`/api/v1/leads/${id}`, { custom_fields: { fora_do_relatorio: tirar } });
+      await qc.invalidateQueries({ queryKey: ["relatorio-de-leads"] });
+      toast.success(tirar ? t("Lead tirado do relatório.") : t("Lead devolvido ao relatório."));
+    } catch {
+      toast.error(t("Não foi possível alterar este lead."));
+    } finally {
+      setMexendo(null);
+    }
+  }
   const r = useMemo(() => (cheio ? agregar(linhas, ganhos) : null), [cheio, linhas, ganhos]);
   const filtrando = Object.values(filtros).some(Boolean);
 
   function baixarPlanilha() {
     if (!r) return;
-    const blob = new Blob([relatorioEmCsv(linhas)], { type: "text/csv;charset=utf-8" });
+    const blob = new Blob([relatorioEmCsv(linhas, semDadosPessoais)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -79,7 +104,7 @@ export function RelatorioDeLeadsClient() {
       return;
     }
     janela.document.open();
-    janela.document.write(relatorioEmHtml(r, periodo, filtros, linhas, activeOrg?.name ?? ""));
+    janela.document.write(relatorioEmHtml(r, periodo, filtros, linhas, activeOrg?.name ?? "", semDadosPessoais));
     janela.document.close();
     janela.focus();
     // Dá tempo de a página desenhar antes da caixa de impressão.
@@ -110,7 +135,11 @@ export function RelatorioDeLeadsClient() {
             <Input type="date" className="h-8 w-40" value={livre.fim} onChange={(e) => setLivre((l) => ({ ...l, fim: e.target.value }))} />
           </div>
         )}
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-xs" title={t("Tira nome e telefone dos clientes do PDF e da planilha")}>
+            <input type="checkbox" checked={semDadosPessoais} onChange={(e) => setSemDadosPessoais(e.target.checked)} />
+            {t("Sem nomes e telefones (para a agência)")}
+          </label>
           <Button size="sm" onClick={gerarPdf} disabled={!r || r.entraram === 0} data-testid="relatorio-gerar-pdf">
             {t("Gerar PDF")}
           </Button>
@@ -123,6 +152,12 @@ export function RelatorioDeLeadsClient() {
       {cheio && (
         <Card className="flex flex-wrap items-end gap-3 p-3" data-testid="relatorio-filtros">
           <Filtro rotulo={t("Origem")} valor={filtros.origem} opcoes={valoresDe(cheio.por_origem)} onChange={(v) => setFiltros((f) => ({ ...f, origem: v }))} />
+          <Filtro
+            rotulo={t("Campanha / indicação")}
+            valor={filtros.campanha}
+            opcoes={campanhasDas(cheio.linhas)}
+            onChange={(v) => setFiltros((f) => ({ ...f, campanha: v }))}
+          />
           <Filtro rotulo={t("Estado (DDD)")} valor={filtros.uf} opcoes={valoresDe(cheio.por_uf)} onChange={(v) => setFiltros((f) => ({ ...f, uf: v }))} />
           <Filtro rotulo={t("Área do caso")} valor={filtros.area} opcoes={valoresDe(cheio.por_area)} onChange={(v) => setFiltros((f) => ({ ...f, area: v }))} />
           <Filtro
@@ -136,6 +171,12 @@ export function RelatorioDeLeadsClient() {
             <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setFiltros({})}>
               {t("Limpar filtros")}
             </Button>
+          )}
+          {tirados > 0 && (
+            <label className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+              <input type="checkbox" checked={mostrarTirados} onChange={(e) => setMostrarTirados(e.target.checked)} />
+              {t("Mostrar os {n} tirados do relatório").replace("{n}", String(tirados))}
+            </label>
           )}
         </Card>
       )}
@@ -187,6 +228,9 @@ export function RelatorioDeLeadsClient() {
           <Card className="overflow-x-auto p-0">
             <h2 className="border-b border-border px-4 py-2 text-sm font-semibold">
               {t("Leads do período")} ({linhas.length})
+              <span className="ml-2 text-xs font-normal text-muted-foreground">
+                {t("Use o botão Tirar para deixar um contato fora da conta (telefone nosso, parceiro, teste).")}
+              </span>
             </h2>
             <table className="w-full text-xs">
               <thead className="text-left text-muted-foreground">
@@ -199,11 +243,12 @@ export function RelatorioDeLeadsClient() {
                   <th className="px-3 py-2 font-medium">{t("Área")}</th>
                   <th className="px-3 py-2 font-medium">{t("Etapa")}</th>
                   <th className="px-3 py-2 font-medium">{t("Situação")}</th>
+                  <th className="px-3 py-2" />
                 </tr>
               </thead>
               <tbody>
-                {linhas.map((l, i) => (
-                  <tr key={i} className="border-t border-border">
+                {linhasDaLista.map((l) => (
+                  <tr key={l.id} className={cn("border-t border-border", l.excluido && "opacity-50 line-through")}>
                     <td className="px-3 py-1.5 tabular-nums">{dataBr(diaEmBrasilia(l.data))}</td>
                     <td className="px-3 py-1.5">{l.nome}</td>
                     <td className="px-3 py-1.5">{l.uf}</td>
@@ -212,11 +257,21 @@ export function RelatorioDeLeadsClient() {
                     <td className={cn("px-3 py-1.5", l.area.startsWith("Área não") && "text-muted-foreground")}>{l.area}</td>
                     <td className="px-3 py-1.5">{l.etapa}</td>
                     <td className="px-3 py-1.5">{l.situacao}</td>
+                    <td className="px-3 py-1.5 text-right no-underline">
+                      <button
+                        type="button"
+                        className="text-[11px] text-muted-foreground underline hover:text-foreground disabled:opacity-50"
+                        disabled={mexendo === l.id}
+                        onClick={() => void tirarOuDevolver(l.id, !l.excluido)}
+                      >
+                        {l.excluido ? t("Devolver") : t("Tirar")}
+                      </button>
+                    </td>
                   </tr>
                 ))}
-                {linhas.length === 0 && (
+                {linhasDaLista.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-3 py-6 text-center text-muted-foreground">{t("Nenhum lead neste período.")}</td>
+                    <td colSpan={9} className="px-3 py-6 text-center text-muted-foreground">{t("Nenhum lead neste período.")}</td>
                   </tr>
                 )}
               </tbody>

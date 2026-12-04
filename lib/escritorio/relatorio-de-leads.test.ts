@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agregar,
+  campanhasDas,
   filtrarLinhas,
   foraDaConta,
   montarRelatorio,
@@ -87,5 +88,27 @@ describe("relatório de leads", () => {
     const pagina = relatorioEmHtml(soGoogle, r.periodo, { origem: "Google Ads" }, r.linhas, "Escritório <X>");
     expect(pagina).toContain("Filtros: Origem: Google Ads");
     expect(pagina).toContain("Escritório &lt;X&gt;");
+  });
+
+  it("campanha filtra, o lead tirado à mão sai da conta e o PDF da agência não leva nome", () => {
+    const criados = [
+      base({ id: "a", custom_fields: { origem: "google_ads", campanha: "Criminal Google (Vkron)" } }),
+      base({ id: "b", custom_fields: { origem: "google_ads", campanha: "Criminal Google (Vkron)", fora_do_relatorio: true } }),
+      base({ id: "c", custom_fields: { origem: "instagram_anuncio" }, contato: { name: "Maria Secreta", phone_number: "+5561911110000", tags: [] } }),
+    ];
+    const r = montarRelatorio({ inicio: "2026-11-01", fim: "2026-11-30" }, criados, [], etapas);
+    expect(r.entraram).toBe(2);
+    expect(r.linhas.find((l) => l.id === "b")?.excluido).toBe(true);
+    expect(campanhasDas(r.linhas)).toEqual(["Criminal Google (Vkron)", "(sem campanha)"]);
+    const vkron = filtrarLinhas(r.linhas, { campanha: "Criminal Google (Vkron)" });
+    expect(vkron.map((l) => l.id)).toEqual(["a"]);
+    expect(filtrarLinhas(r.linhas, { campanha: "Criminal Google (Vkron)" }, true).map((l) => l.id)).toEqual(["a", "b"]);
+    expect(filtrarLinhas(r.linhas, { campanha: "(sem campanha)" }).map((l) => l.id)).toEqual(["c"]);
+    const pagina = relatorioEmHtml(agregar(r.linhas, []), r.periodo, {}, r.linhas, "X", true);
+    expect(pagina).not.toContain("Maria Secreta");
+    expect(pagina).toContain("Lead 1");
+    const csv = relatorioEmCsv(r.linhas, true);
+    expect(csv).not.toContain("Maria Secreta");
+    expect(csv).not.toContain("+5561911110000");
   });
 });

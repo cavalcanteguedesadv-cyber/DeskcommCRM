@@ -35,6 +35,7 @@ import {
   AREAS,
   CHAVE_AREA,
   CHAVE_CAMPANHA,
+  CHAVE_FORA_DO_RELATORIO,
   CHAVE_FOLLOWUPS,
   CHAVE_ORIGEM,
   CHAVE_PROPOSTA,
@@ -286,6 +287,15 @@ export function FunilDoEscritorio({
           disabled={somenteLeitura}
           className="h-8 text-xs"
         />
+        <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={campos[CHAVE_FORA_DO_RELATORIO] === true}
+            disabled={somenteLeitura || ocupado}
+            onChange={(e) => void gravarCampos({ [CHAVE_FORA_DO_RELATORIO]: e.target.checked })}
+          />
+          {t("Não contar no relatório de leads")}
+        </label>
       </div>
 
       <LoseLeadDialog

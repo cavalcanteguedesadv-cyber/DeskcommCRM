@@ -11,6 +11,8 @@
 export const CHAVE_ORIGEM = "origem";
 export const CHAVE_CAMPANHA = "campanha";
 export const CHAVE_AREA = "area";
+/** `true` tira o negócio do relatório de leads (telefone nosso, parceiro, teste). */
+export const CHAVE_FORA_DO_RELATORIO = "fora_do_relatorio";
 export const CHAVE_FOLLOWUPS = "followups_enviados";
 export const CHAVE_ULTIMO_FOLLOWUP = "ultimo_followup_em";
 export const CHAVE_PROPOSTA = "proposta";

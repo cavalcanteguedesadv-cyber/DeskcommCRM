@@ -12,6 +12,9 @@
  *    conta em novembro).
  *  - FORA DA CONTA: contatos do próprio escritório e parceiros, marcados com
  *    as etiquetas de `TAGS_FORA_DO_RELATORIO` (no contato ou no negócio).
+ *  - TIRADOS À MÃO: negócio com `fora_do_relatorio = true` (botão "Tirar" da
+ *    tela). Vem na lista marcado como `excluido`, para poder voltar, e nunca
+ *    entra na conta.
  *
  * Os FILTROS da tela (origem, estado, área, situação) cortam as LINHAS e a
  * conta é refeita por `agregar` — a mesma função que o servidor usa, para o
@@ -19,6 +22,7 @@
  */
 import {
   CHAVE_CAMPANHA,
+  CHAVE_FORA_DO_RELATORIO,
   CHAVE_ORIGEM,
   SEM_ORIGEM,
   areaDoLead,
@@ -56,6 +60,10 @@ export interface LinhaDoRelatorio {
 
 /** Uma linha já traduzida para o relatório (o que a tela filtra e a planilha leva). */
 export interface LinhaPronta {
+  /** id do negócio, para tirar ou devolver ao relatório. */
+  id: string;
+  /** Tirado do relatório à mão: aparece só com "mostrar tirados". */
+  excluido: boolean;
   data: string;
   nome: string;
   telefone: string;
@@ -109,10 +117,14 @@ export interface RelatorioDeLeads extends Agregado {
 
 export interface FiltrosDoRelatorio {
   origem?: string;
+  /** Campanha exata; `SEM_CAMPANHA` para as sem campanha. */
+  campanha?: string;
   uf?: string;
   area?: string;
   status?: string;
 }
+
+export const SEM_CAMPANHA = "(sem campanha)";
 
 export function foraDaConta(tagsDoContato: readonly string[] | null | undefined): boolean {
   const fora = new Set<string>(TAGS_FORA_DO_RELATORIO);
@@ -130,6 +142,8 @@ function origemDaLinha(l: LinhaDoRelatorio): string {
 
 function preparar(l: LinhaDoRelatorio, etapas: Record<string, string>): LinhaPronta {
   return {
+    id: l.id,
+    excluido: l.custom_fields?.[CHAVE_FORA_DO_RELATORIO] === true,
     data: l.created_at,
     nome: l.contato?.name || l.title,
     telefone: l.contato?.phone_number ?? "",
@@ -182,7 +196,7 @@ export function agregar(linhas: readonly LinhaPronta[], ganhos: readonly LinhaPr
 
   for (const l of linhas) {
     somar(porOrigem, l.origem, l);
-    somar(porCampanha, l.campanha ? `${l.origem} · ${l.campanha}` : `${l.origem} · (sem campanha)`, l);
+    somar(porCampanha, l.campanha ? `${l.origem} · ${l.campanha}` : `${l.origem} · ${SEM_CAMPANHA}`, l);
     somar(porUf, l.uf, l);
     somar(porArea, l.area, l);
     contar(porEtapa, l.etapa);
@@ -211,10 +225,23 @@ export function agregar(linhas: readonly LinhaPronta[], ganhos: readonly LinhaPr
   };
 }
 
-export function filtrarLinhas(linhas: readonly LinhaPronta[], f: FiltrosDoRelatorio): LinhaPronta[] {
+/** As campanhas que aparecem nas linhas (para o filtro), sem repetir. */
+export function campanhasDas(linhas: readonly LinhaPronta[]): string[] {
+  const todas = new Set(linhas.filter((l) => !l.excluido).map((l) => l.campanha || SEM_CAMPANHA));
+  return [...todas].sort((a, b) => (a === SEM_CAMPANHA ? 1 : b === SEM_CAMPANHA ? -1 : a.localeCompare(b, "pt-BR")));
+}
+
+/** Corta as linhas pelos filtros. As tiradas à mão saem sempre da CONTA; `comTiradas` as devolve só para a lista. */
+export function filtrarLinhas(
+  linhas: readonly LinhaPronta[],
+  f: FiltrosDoRelatorio,
+  comTiradas = false,
+): LinhaPronta[] {
   return linhas.filter(
     (l) =>
+      (comTiradas || !l.excluido) &&
       (!f.origem || l.origem === f.origem) &&
+      (!f.campanha || (l.campanha || SEM_CAMPANHA) === f.campanha) &&
       (!f.uf || l.uf === f.uf) &&
       (!f.area || l.area === f.area) &&
       (!f.status || l.status === f.status),
@@ -243,7 +270,10 @@ export function montarRelatorio(
     fora_da_conta: criados.length - contam.length,
     linhas,
     ganhos,
-    ...agregar(linhas, ganhos),
+    ...agregar(
+      linhas.filter((l) => !l.excluido),
+      ganhos.filter((l) => !l.excluido),
+    ),
   };
 }
 
@@ -275,14 +305,17 @@ export function periodosProntos(hoje: Date): Array<{ id: string; rotulo: string;
 const dataBr = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
 
 /** CSV que o Excel em português abre direto (separador `;` e BOM). */
-export function relatorioEmCsv(linhas: readonly LinhaPronta[]): string {
+export function relatorioEmCsv(linhas: readonly LinhaPronta[], semDadosPessoais = false): string {
   const esc = (v: string) => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-  const cab = ["Data", "Nome", "Telefone", "UF", "Origem", "Campanha / indicação", "Área", "Etapa", "Situação", "Motivo da perda", "Valor (R$)"];
-  const corpo = linhas.map((l) =>
+  const cab = [
+    "Data",
+    ...(semDadosPessoais ? ["Lead"] : ["Nome", "Telefone"]),
+    "UF", "Origem", "Campanha / indicação", "Área", "Etapa", "Situação", "Motivo da perda", "Valor (R$)",
+  ];
+  const corpo = linhas.map((l, i) =>
     [
       dataBr(diaEmBrasilia(l.data)),
-      l.nome,
-      l.telefone,
+      ...(semDadosPessoais ? [`Lead ${i + 1}`] : [l.nome, l.telefone]),
       l.uf,
       l.origem,
       l.campanha,
@@ -313,9 +346,12 @@ export function relatorioEmHtml(
   filtros: FiltrosDoRelatorio,
   linhas: readonly LinhaPronta[],
   escritorio: string,
+  /** Versão para a agência: sem nome e telefone de ninguém (LGPD: a agência mede campanha, não precisa saber quem é o cliente). */
+  semDadosPessoais = false,
 ): string {
   const filtrosTexto = [
     filtros.origem && `Origem: ${filtros.origem}`,
+    filtros.campanha && `Campanha: ${filtros.campanha}`,
     filtros.uf && `Estado: ${filtros.uf}`,
     filtros.area && `Área: ${filtros.area}`,
     filtros.status && `Situação: ${SITUACAO[filtros.status] ?? filtros.status}`,
@@ -409,14 +445,14 @@ ${grafico}
 <div class="duas"><div>${tabela("Por estado (DDD)", a.por_uf)}</div><div>${tabela("Por campanha / indicação", a.por_campanha)}</div></div>
 <div class="duas"><div>${lista("Etapa atual dos leads", a.por_etapa, a.entraram)}</div><div>${lista("Motivos de não fechar", a.motivos_de_perda, a.nao_fechou)}</div></div>
 <h2>Leads do período (${linhas.length})</h2>
-<table class="lista"><thead><tr><th>Data</th><th>Nome</th><th>UF</th><th>Origem</th><th>Campanha</th><th>Área</th><th>Etapa</th><th>Situação</th></tr></thead><tbody>
+<table class="lista"><thead><tr><th>Data</th><th>${semDadosPessoais ? "Lead" : "Nome"}</th><th>UF</th><th>Origem</th><th>Campanha</th><th>Área</th><th>Etapa</th><th>Situação</th></tr></thead><tbody>
 ${linhas
   .map(
-    (l) =>
-      `<tr><td>${dataBr(diaEmBrasilia(l.data))}</td><td>${html(l.nome)}</td><td>${html(l.uf)}</td><td>${html(l.origem)}</td><td>${html(l.campanha)}</td><td>${html(l.area)}</td><td>${html(l.etapa)}</td><td>${html(l.situacao)}</td></tr>`,
+    (l, i) =>
+      `<tr><td>${dataBr(diaEmBrasilia(l.data))}</td><td>${semDadosPessoais ? `Lead ${i + 1}` : html(l.nome)}</td><td>${html(l.uf)}</td><td>${html(l.origem)}</td><td>${html(l.campanha)}</td><td>${html(l.area)}</td><td>${html(l.etapa)}</td><td>${html(l.situacao)}</td></tr>`,
   )
   .join("")}
 </tbody></table>
-<footer>Régua: "entraram" conta os negócios criados no período; "fecharam" e "não fecharam" é a situação atual deles; "contratos no período" conta os ganhos com data de fechamento no período. Contatos internos e parceiros ficam fora. Estado pelo DDD do telefone.</footer>
+<footer>Régua: "entraram" conta os negócios criados no período; "fecharam" e "não fecharam" é a situação atual deles; "contratos no período" conta os ganhos com data de fechamento no período. Contatos internos e parceiros ficam fora. Estado pelo DDD do telefone.${semDadosPessoais ? " Versão sem dados pessoais dos clientes." : ""}</footer>
 </body></html>`;
 }

@@ -44,6 +44,17 @@ type Traducoes = Record<string, Partial<Record<Exclude<Idioma, "pt-BR">, string>
 
 export const DICIONARIO: Traducoes = {
   // Fork Cavalcante & Guedes: lateral do escritório, painel de respostas e relatório de leads.
+  "Campanha / indicação": { es: "Campaña / recomendación" },
+  "Devolver": { es: "Devolver" },
+  "Lead devolvido ao relatório.": { es: "Lead devuelto al informe." },
+  "Lead tirado do relatório.": { es: "Lead quitado del informe." },
+  "Mostrar os {n} tirados do relatório": { es: "Mostrar los {n} quitados del informe" },
+  "Não contar no relatório de leads": { es: "No contar en el informe de leads" },
+  "Não foi possível alterar este lead.": { es: "No fue posible cambiar este lead." },
+  "Sem nomes e telefones (para a agência)": { es: "Sin nombres ni teléfonos (para la agencia)" },
+  "Tira nome e telefone dos clientes do PDF e da planilha": { es: "Quita nombre y teléfono de los clientes del PDF y de la planilla" },
+  "Tirar": { es: "Quitar" },
+  "Use o botão Tirar para deixar um contato fora da conta (telefone nosso, parceiro, teste).": { es: "Usa el botón Quitar para dejar un contacto fuera de la cuenta (teléfono propio, socio, prueba)." },
   "Escolha a área": { es: "Elige el área" },
   "Estado (DDD)": { es: "Estado (DDD)" },
   "Fechou": { es: "Cerró" },
