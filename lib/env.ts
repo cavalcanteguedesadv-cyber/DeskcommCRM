@@ -128,6 +128,13 @@ const schema = z.object({
    * (404); com menos de 32 caracteres também fica desligada.
    */
   TENANT_PROVISIONING_SECRET: z.string().optional().default(""),
+  /**
+   * Resumo do dia do escritório (fork Cavalcante & Guedes): endereço do app da
+   * Web (Apps Script) da planilha ponte e o segredo que ele confere. Vazio =
+   * desligado. Ver `lib/escritorio/resumo-do-dia.ts`.
+   */
+  ESCRITORIO_RESUMOS_URL: z.string().optional().default(""),
+  ESCRITORIO_RESUMOS_SEGREDO: z.string().optional().default(""),
 
   // Laboratório local de extensões: origem HTTP exata em 127.0.0.1. O cliente
   // recusa a exceção se a URL do app não for loopback. Vazio mantém HTTPS público.

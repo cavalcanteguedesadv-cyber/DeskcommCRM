@@ -1389,6 +1389,8 @@ export const AUDIT_ACTIONS = [
   // resumo do caso gerado pela IA, guardados no `custom_fields` do contato.
   "contacts.anotacoes_atualizadas",
   "contacts.resumo_do_caso_gerado",
+  // Resumo do dia do escritório enviado à planilha ponte (cron diário).
+  "escritorio.resumo_do_dia_enviado",
   // B1 (spec 24): a prévia da abordagem de prospecção foi GRAVADA no candidato
   // (`data.previa`) para o tick reusar — deixou de ser somente leitura, logo
   // tem trilha. `resource_id` = o candidato; o TEXTO não entra no metadata.
