@@ -2,7 +2,8 @@
  * O RESUMO DO DIA — a conversa de cada cliente vira um registro para a ficha.
  *
  * Uma vez por dia (20h de São Paulo, pelo scheduler) o CRM junta as mensagens
- * do dia de cada contato marcado como cliente (etiqueta "cliente") que escreveu
+ * do dia de cada contato marcado como cliente (etiqueta "cliente") e de cada
+ * grupo ligado (grupos de comunicação com clientes) que teve mensagem recebida
  * naquele dia, pede à IA do agente um resumo curto e manda tudo para a planilha
  * ponte do escritório (um Apps Script publicado como app da Web). O Sistema
  * Cavalcante & Guedes lê essa planilha, acha o cliente pelo telefone e pede
@@ -19,6 +20,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { partesNoFuso, instanteDe } from "@/lib/agenda/fuso";
 import { buildModel } from "@/lib/ai/runtime/agent";
+import { lerRemetenteDeGrupo } from "@/lib/messaging/remetente-de-grupo";
 import { cerebroDaOrganizacao, transcreverConversa, type MensagemDoResumo } from "@/lib/escritorio/resumo-do-caso";
 
 export const FUSO_DO_ESCRITORIO = "America/Sao_Paulo";
@@ -29,7 +31,7 @@ const MENSAGENS_POR_CLIENTE = 300;
 export const CLIENTES_POR_RODADA = 40;
 
 export const INSTRUCOES_DO_RESUMO_DO_DIA = `Você é assistente de um escritório de advocacia (Cavalcante & Guedes Advogados Associados).
-Leia as mensagens de WhatsApp trocadas HOJE entre o escritório e um cliente e escreva um registro curto para a ficha do cliente.
+Leia as mensagens de WhatsApp trocadas HOJE entre o escritório e um cliente (às vezes num grupo, com o nome de quem falou entre parênteses) e escreva um registro curto para a ficha do cliente.
 
 Regras:
 - Português, frases curtas, sem travessões e sem saudações.
@@ -78,9 +80,11 @@ export interface LinhaDoResumo {
   contato_id: string;
 }
 
-type ContatoDoDia = { id: string; display_name: string | null; phone_number: string | null };
+type ContatoDoDia = { id: string; display_name: string | null; phone_number: string | null; kind: string | null };
 
-/** Clientes (etiqueta "cliente") que mandaram ao menos uma mensagem na janela. */
+export const TIPO_GRUPO = "whatsapp_group";
+
+/** Clientes (etiqueta "cliente") e grupos que receberam ao menos uma mensagem na janela. */
 export async function clientesQueFalaramNoDia(
   admin: SupabaseClient,
   orgId: string,
@@ -102,10 +106,10 @@ export async function clientesQueFalaramNoDia(
   for (let i = 0; i < ids.length; i += 100) {
     const { data } = await admin
       .from("contacts")
-      .select("id, display_name, phone_number")
+      .select("id, display_name, phone_number, kind")
       .eq("organization_id", orgId)
       .in("id", ids.slice(i, i + 100))
-      .contains("tags", [ETIQUETA_DE_CLIENTE]);
+      .or(`tags.cs.{${ETIQUETA_DE_CLIENTE}},kind.eq.${TIPO_GRUPO}`);
     contatos.push(...((data ?? []) as ContatoDoDia[]));
   }
   return contatos.slice(0, CLIENTES_POR_RODADA);
@@ -120,14 +124,30 @@ export async function mensagensDoDia(
 ): Promise<MensagemDoResumo[]> {
   const { data } = await admin
     .from("messages")
-    .select("direction, type, body, media_derived_text, sent_via, created_at")
+    .select("direction, type, body, media_derived_text, sent_via, created_at, metadata")
     .eq("organization_id", orgId)
     .eq("contact_id", contatoId)
     .gte("created_at", janela.inicio)
     .lt("created_at", janela.fim)
     .order("created_at", { ascending: true })
     .limit(MENSAGENS_POR_CLIENTE);
-  return (data ?? []) as MensagemDoResumo[];
+  return ((data ?? []) as (MensagemDoResumo & { metadata?: unknown })[]).map(comRemetente);
+}
+
+/**
+ * Em grupo, "Cliente:" não diz quem falou: o nome do participante entra na fala
+ * (no texto e na transcrição do áudio). Fora de grupo, a mensagem passa igual.
+ */
+export function comRemetente(m: MensagemDoResumo & { metadata?: unknown }): MensagemDoResumo {
+  const { metadata, ...resto } = m;
+  const r = m.direction === "inbound" ? lerRemetenteDeGrupo(metadata) : null;
+  if (!r) return resto;
+  const quem = r.name ?? r.phone ?? "Participante";
+  return {
+    ...resto,
+    body: resto.body ? `(${quem}) ${resto.body}` : resto.body,
+    media_derived_text: resto.media_derived_text ? `(${quem}) ${resto.media_derived_text}` : resto.media_derived_text,
+  };
 }
 
 type Cerebro = Exclude<Awaited<ReturnType<typeof cerebroDaOrganizacao>>, { erro: string }>;
@@ -192,13 +212,15 @@ export async function rodadaDoResumoDoDia(
     const conversa = transcreverConversa(mensagens);
     if (!conversa) continue;
     try {
-      const resumo = await resumirODia(cerebro, conversa);
+      const grupo = c.kind === TIPO_GRUPO;
+      const resumo = await resumirODia(cerebro, grupo ? `(Conversa no grupo de WhatsApp "${c.display_name ?? ""}")\n${conversa}` : conversa);
       if (!resumo) continue;
       linhas.push({
         id: `${janela.dia}_${c.id}`,
         data: janela.dia,
-        telefone: c.phone_number ?? "",
-        nome: c.display_name ?? "",
+        // Grupo não tem telefone: o Sistema acha o cliente pelo nome do grupo.
+        telefone: grupo ? "" : (c.phone_number ?? ""),
+        nome: grupo ? `Grupo: ${c.display_name ?? ""}` : (c.display_name ?? ""),
         resumo,
         mensagens: mensagens.length,
         contato_id: c.id,
