@@ -935,6 +935,19 @@ export const NAV_CATALOG = [
     sidebar: true,
   },
   {
+    // Fork Cavalcante & Guedes: a fila de cobrança que vem do Controle financeiro
+    // do Sistema (planilha ponte). Ver `lib/escritorio/cobranca.ts`.
+    href: "/app/cobrancas",
+    label: "Cobranças",
+    description: "Lembretes de pagamento do Controle financeiro, para enviar pelo WhatsApp.",
+    icon: "Receipt",
+    group: "analise",
+    section: "Dinheiro",
+    minRole: "agent",
+    // O menu lateral está no teto (15 itens): a porta fica no hub de Análise.
+    sidebar: false,
+  },
+  {
     // ── A porta do ALVO (#3025, fatia 1) ────────────────────────────────────
     //
     // Mora aqui, ao lado de Desempenho, porque é a metade que faltava da MESMA
