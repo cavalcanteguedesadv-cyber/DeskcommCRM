@@ -944,8 +944,9 @@ export const NAV_CATALOG = [
     group: "analise",
     section: "Dinheiro",
     minRole: "agent",
-    // O menu lateral está no teto (15 itens): a porta fica no hub de Análise.
-    sidebar: false,
+    // É porta essencial (lib/navigation/interface.ts) e sobe ao menu lateral,
+    // como o Relatório de leads: o escritório usa todo dia.
+    sidebar: true,
   },
   {
     // ── A porta do ALVO (#3025, fatia 1) ────────────────────────────────────

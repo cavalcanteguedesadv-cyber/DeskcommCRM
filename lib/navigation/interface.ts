@@ -89,6 +89,8 @@ export const PORTAS_ESSENCIAIS = [
   // Fork Cavalcante & Guedes: o relatório de leads é a régua das campanhas do
   // escritório e não pode sumir por uma lista de áreas salva antes de ele existir.
   "/app/relatorio-de-leads",
+  // Fork Cavalcante & Guedes: a fila de cobrança do escritório, pelo mesmo motivo.
+  "/app/cobrancas",
 ] as const;
 
 /**
