@@ -69,6 +69,7 @@ import {
 
 import { decidirPelaVenda, lerVendaAnterior } from "./cliente-pela-venda";
 import { reabrirPerdidoRecente } from "./reabrir-perdido";
+import { retomarNegocioEncerrado } from "@/lib/escritorio/retorno-do-lead";
 import { emitLeadActivity } from "./activity-emitter";
 import { removerProvaMetaLeadSubmitted } from "./prova-meta-lead-submitted";
 
@@ -538,6 +539,23 @@ export async function garantirLeadDaConversa(
       detalhe: `janela de ${reaberto.dias} dias`,
       leadId: reaberto.leadId,
     };
+  }
+
+  // 3d · regra do escritório (dez/2026): negócio ENCERRADO do contato não vira
+  // card duplicado. Perdido volta ao funil no mesmo card; ganho recebe o aviso
+  // de retorno e fica onde está. Ver `lib/escritorio/retorno-do-lead.ts`.
+  const retomado = await retomarNegocioEncerrado(db, { organizationId, contactId, conversationId });
+  if (retomado) {
+    logger.info("[nascimento-do-lead] negócio encerrado retomado — sem card novo", {
+      organization_id: organizationId,
+      contact_id: contactId,
+      lead_id: retomado.leadId,
+      estava: retomado.estava,
+      outro_mes: retomado.outroMes,
+    });
+    return retomado.estava === "lost"
+      ? { criado: false, motivo: "reaberto", detalhe: "regra do escritório", leadId: retomado.leadId }
+      : { criado: false, motivo: "pos_venda", detalhe: "cliente que já fechou voltou a escrever", leadId: retomado.leadId };
   }
 
   // 4 · o card.

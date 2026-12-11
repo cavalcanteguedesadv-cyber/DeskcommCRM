@@ -138,3 +138,94 @@ export function centavosParaReais(c: number | null | undefined): string {
   if (c === null || c === undefined) return "";
   return (c / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+
+/* ─────────────── A LISTA DE CAMPANHAS (dez/2026) ───────────────
+ * A campanha era texto livre e a mesma origem aparecia escrita de jeitos
+ * diferentes ("Instagram Orgânico", "instagram organico"), o que partia o
+ * relatório em duas linhas. Agora a lateral oferece uma lista: as campanhas já
+ * usadas nos negócios (as antigas entram sozinhas) e um "adicionar" para a
+ * campanha nova, que passa a aparecer para todos assim que é gravada.
+ */
+
+/** A forma de comparar: sem acento, sem caixa, espaços únicos. */
+export function chaveDaCampanha(valor: unknown): string {
+  return String(valor ?? "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * As campanhas distintas, cada uma na grafia mais usada (empate: a primeira
+ * vista), em ordem alfabética. Vazias ficam de fora.
+ */
+export function campanhasDistintas(valores: Iterable<unknown>): string[] {
+  const contagem = new Map<string, Map<string, number>>();
+  for (const v of valores) {
+    const texto = String(v ?? "").replace(/\s+/g, " ").trim();
+    const chave = chaveDaCampanha(texto);
+    if (!chave) continue;
+    const grafias = contagem.get(chave) ?? new Map<string, number>();
+    grafias.set(texto, (grafias.get(texto) ?? 0) + 1);
+    contagem.set(chave, grafias);
+  }
+  const escolhidas = [...contagem.values()].map((grafias) => {
+    let melhor = "";
+    let max = 0;
+    for (const [g, n] of grafias) if (n > max) [melhor, max] = [g, n];
+    return melhor;
+  });
+  return escolhidas.sort((a, b) => a.localeCompare(b, "pt-BR"));
+}
+
+/* ─────────────── O LEAD QUE VOLTA (dez/2026) ───────────────
+ * Negócio encerrado cujo contato volta a escrever não vira card novo: o mesmo
+ * card volta ao funil (perdido) ou recebe o aviso de retorno (cliente que já
+ * fechou). Quando o retorno é em outro mês, o card ganha a etiqueta abaixo.
+ */
+export const CHAVE_RETORNO = "retorno";
+export const TAG_LEAD_DE_OUTRO_MES = "Lead de outro mês";
+
+export interface RetornoDoLead {
+  /** Quando o contato voltou a escrever (ISO). */
+  em: string;
+  /** Quando o negócio nasceu (ISO): o mês do primeiro contato. */
+  primeiro_contato_em: string | null;
+  /** Como o negócio estava quando o contato voltou. */
+  estava: "won" | "lost";
+  /** Quantas vezes o contato já voltou. */
+  vezes: number;
+}
+
+export function lerRetorno(custom: Record<string, unknown> | null | undefined): RetornoDoLead | null {
+  const bruto = custom?.[CHAVE_RETORNO];
+  if (!bruto || typeof bruto !== "object" || Array.isArray(bruto)) return null;
+  const r = bruto as Partial<RetornoDoLead>;
+  return typeof r.em === "string" ? (r as RetornoDoLead) : null;
+}
+
+/** "AAAA-MM" em Brasília (UTC-3 o ano inteiro). */
+export function mesEmBrasilia(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  return new Date(t - 3 * 3600_000).toISOString().slice(0, 7);
+}
+
+/** O retorno aconteceu num mês diferente do primeiro contato? */
+export function retornoDeOutroMes(r: Pick<RetornoDoLead, "em" | "primeiro_contato_em"> | null): boolean {
+  if (!r?.primeiro_contato_em) return false;
+  const a = mesEmBrasilia(r.primeiro_contato_em);
+  const b = mesEmBrasilia(r.em);
+  return a !== "" && b !== "" && a !== b;
+}
+
+const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+/** "nov/2026" */
+export function mesCurto(iso: string | null | undefined): string {
+  const m = mesEmBrasilia(iso);
+  if (!m) return "";
+  return `${MESES[Number(m.slice(5, 7)) - 1]}/${m.slice(0, 4)}`;
+}

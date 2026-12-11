@@ -42,6 +42,10 @@ import {
   CHAVE_ULTIMO_FOLLOWUP,
   ORIGENS,
   centavosParaReais,
+  chaveDaCampanha,
+  lerRetorno,
+  mesCurto,
+  retornoDeOutroMes,
   lerFollowupsEnviados,
   lerProposta,
   ordinal,
@@ -84,6 +88,38 @@ function dataCurta(iso: string | null | undefined): string {
 
 /* ───────────────────────── 1. FUNIL ───────────────────────── */
 
+const OPCAO_ADICIONAR = "__adicionar__";
+const OPCAO_NENHUMA = "__nenhuma__";
+
+// A lista de campanhas é a mesma para todas as conversas: lida uma vez por
+// página aberta, e acrescida na hora quando alguém cadastra uma nova.
+let campanhasEmCache: string[] | null = null;
+let leituraDasCampanhas: Promise<string[]> | null = null;
+
+function useCampanhas() {
+  const [lista, setLista] = useState<string[]>(campanhasEmCache ?? []);
+  useEffect(() => {
+    if (campanhasEmCache) return;
+    leituraDasCampanhas ??= apiClient
+      .get<{ data: { campanhas: string[] } }>("/api/v1/escritorio/campanhas")
+      .then((r) => (campanhasEmCache = r.data.campanhas ?? []))
+      .catch(() => {
+        leituraDasCampanhas = null;
+        return [];
+      });
+    let vivo = true;
+    void leituraDasCampanhas.then((l) => vivo && setLista(l));
+    return () => {
+      vivo = false;
+    };
+  }, []);
+  function acrescentar(c: string) {
+    campanhasEmCache = [...(campanhasEmCache ?? lista), c];
+    setLista(campanhasEmCache);
+  }
+  return { lista, acrescentar };
+}
+
 export function FunilDoEscritorio({
   negocio,
   somenteLeitura,
@@ -98,8 +134,17 @@ export function FunilDoEscritorio({
   const editar = useEditLead(negocio?.pipeline_id ?? "");
   const [perdendo, setPerdendo] = useState(false);
   const campos = negocio?.custom_fields ?? {};
-  const [campanha, setCampanha] = useState(String(campos[CHAVE_CAMPANHA] ?? ""));
-  useEffect(() => setCampanha(String(negocio?.custom_fields?.[CHAVE_CAMPANHA] ?? "")), [negocio?.id, negocio?.custom_fields]);
+  const campanhaAtual = String(campos[CHAVE_CAMPANHA] ?? "").trim();
+  const campanhas = useCampanhas();
+  const [adicionando, setAdicionando] = useState(false);
+  const [novaCampanha, setNovaCampanha] = useState("");
+  useEffect(() => setAdicionando(false), [negocio?.id]);
+  // A grafia gravada neste negócio aparece mesmo se a lista ainda não a tem.
+  const opcoesDeCampanha = useMemo(() => {
+    const lista = [...campanhas.lista];
+    if (campanhaAtual && !lista.some((c) => chaveDaCampanha(c) === chaveDaCampanha(campanhaAtual))) lista.push(campanhaAtual);
+    return lista.sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [campanhas.lista, campanhaAtual]);
 
   if (!negocio) {
     return (
@@ -145,6 +190,20 @@ export function FunilDoEscritorio({
     }
   }
 
+  async function salvarNovaCampanha() {
+    const texto = novaCampanha.replace(/\s+/g, " ").trim();
+    if (!texto) return;
+    // Se ela já existe com outra grafia, usa a que já está na lista: é isso que
+    // evita "Instagram Orgânico" e "instagram organico" virarem duas campanhas.
+    const existente = opcoesDeCampanha.find((c) => chaveDaCampanha(c) === chaveDaCampanha(texto));
+    const valor = existente ?? texto;
+    await gravarCampos({ [CHAVE_CAMPANHA]: valor });
+    if (!existente) campanhas.acrescentar(valor);
+    else toast.info(`${t("Essa campanha já existia e foi escolhida:")} ${existente}`);
+    setAdicionando(false);
+  }
+
+  const retorno = lerRetorno(campos);
   const origem = typeof campos[CHAVE_ORIGEM] === "string" ? (campos[CHAVE_ORIGEM] as string) : "";
   const area = typeof campos[CHAVE_AREA] === "string" ? (campos[CHAVE_AREA] as string) : "";
 
@@ -232,6 +291,20 @@ export function FunilDoEscritorio({
         </div>
       </div>
 
+      {retorno && (
+        <p className="mt-2 rounded-md border border-warning/50 bg-warning/10 p-2 text-[11px] leading-snug" data-testid="lateral-funil-retorno">
+          {retornoDeOutroMes(retorno) ? (
+            <strong>{t("Lead de outro mês")}</strong>
+          ) : (
+            <strong>{t("Voltou a escrever")}</strong>
+          )}
+          {": "}
+          {t("primeiro contato em")} {mesCurto(retorno.primeiro_contato_em) || "?"}, {t("voltou em")} {dataCurta(retorno.em)}
+          {retorno.estava === "won" ? ` (${t("já era cliente; o card não foi movido")})` : ""}
+          {retorno.vezes > 1 ? ` · ${retorno.vezes}ª ${t("volta")}` : ""}
+        </p>
+      )}
+
       <div className="mt-2 space-y-2">
         <label className="block text-[11px] font-medium text-muted-foreground" htmlFor={`origem-${negocio.id}`}>
           {t("Origem do lead")}
@@ -274,19 +347,60 @@ export function FunilDoEscritorio({
         <label className="block text-[11px] font-medium text-muted-foreground" htmlFor={`campanha-${negocio.id}`}>
           {t("Campanha / quem indicou")}
         </label>
-        <Input
-          id={`campanha-${negocio.id}`}
-          value={campanha}
-          onChange={(e) => setCampanha(e.target.value)}
-          onBlur={() => {
-            if (campanha.trim() !== String(campos[CHAVE_CAMPANHA] ?? "").trim()) {
-              void gravarCampos({ [CHAVE_CAMPANHA]: campanha.trim() });
-            }
-          }}
-          placeholder={t("Ex.: Criminal Google, indicação do Dr. Fulano")}
-          disabled={somenteLeitura}
-          className="h-8 text-xs"
-        />
+        {adicionando ? (
+          <div className="flex gap-1">
+            <Input
+              id={`campanha-${negocio.id}`}
+              autoFocus
+              value={novaCampanha}
+              onChange={(e) => setNovaCampanha(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void salvarNovaCampanha();
+                if (e.key === "Escape") setAdicionando(false);
+              }}
+              placeholder={t("Nome da campanha nova")}
+              className="h-8 text-xs"
+            />
+            <Button type="button" size="sm" className="h-8 px-2 text-xs" disabled={ocupado || !novaCampanha.trim()} onClick={() => void salvarNovaCampanha()}>
+              {t("Salvar")}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" className="h-8 px-2 text-xs" onClick={() => setAdicionando(false)}>
+              ✕
+            </Button>
+          </div>
+        ) : (
+          <Select
+            value={campanhaAtual || undefined}
+            onValueChange={(v) => {
+              if (v === OPCAO_ADICIONAR) {
+                setNovaCampanha("");
+                setAdicionando(true);
+                return;
+              }
+              void gravarCampos({ [CHAVE_CAMPANHA]: v === OPCAO_NENHUMA ? "" : v });
+            }}
+            disabled={somenteLeitura || ocupado}
+          >
+            <SelectTrigger id={`campanha-${negocio.id}`} className="h-8 w-full text-xs">
+              <SelectValue placeholder={t("Escolha a campanha")} />
+            </SelectTrigger>
+            <SelectContent>
+              {opcoesDeCampanha.map((c) => (
+                <SelectItem key={c} value={c} className="text-xs">
+                  {c}
+                </SelectItem>
+              ))}
+              {campanhaAtual && (
+                <SelectItem value={OPCAO_NENHUMA} className="text-xs text-muted-foreground">
+                  {t("Sem campanha")}
+                </SelectItem>
+              )}
+              <SelectItem value={OPCAO_ADICIONAR} className="text-xs font-medium text-accent">
+                + {t("Adicionar campanha nova")}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        )}
         <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <input
             type="checkbox"

@@ -22,6 +22,8 @@
  */
 import {
   CHAVE_CAMPANHA,
+  campanhasDistintas,
+  chaveDaCampanha,
   CHAVE_FORA_DO_RELATORIO,
   CHAVE_ORIGEM,
   SEM_ORIGEM,
@@ -194,9 +196,13 @@ export function agregar(linhas: readonly LinhaPronta[], ganhos: readonly LinhaPr
   const porDia = new Map<string, { chave: string; total: number }>();
   const motivos = new Map<string, { chave: string; total: number }>();
 
+  // A mesma campanha escrita de jeitos diferentes (acento, maiúscula) conta
+  // numa linha só, na grafia mais usada.
+  const grafia = new Map(campanhasDistintas(linhas.map((l) => l.campanha)).map((c) => [chaveDaCampanha(c), c]));
   for (const l of linhas) {
     somar(porOrigem, l.origem, l);
-    somar(porCampanha, l.campanha ? `${l.origem} · ${l.campanha}` : `${l.origem} · ${SEM_CAMPANHA}`, l);
+    const campanha = grafia.get(chaveDaCampanha(l.campanha)) ?? l.campanha;
+    somar(porCampanha, campanha ? `${l.origem} · ${campanha}` : `${l.origem} · ${SEM_CAMPANHA}`, l);
     somar(porUf, l.uf, l);
     somar(porArea, l.area, l);
     contar(porEtapa, l.etapa);
