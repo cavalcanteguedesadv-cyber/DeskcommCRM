@@ -96,28 +96,157 @@ const OPCAO_NENHUMA = "__nenhuma__";
 let campanhasEmCache: string[] | null = null;
 let leituraDasCampanhas: Promise<string[]> | null = null;
 
+const ouvintesDasCampanhas = new Set<(l: string[]) => void>();
+
+function lerCampanhas(): Promise<string[]> {
+  leituraDasCampanhas ??= apiClient
+    .get<{ data: { campanhas: string[] } }>("/api/v1/escritorio/campanhas")
+    .then((r) => {
+      campanhasEmCache = r.data.campanhas ?? [];
+      ouvintesDasCampanhas.forEach((f) => f(campanhasEmCache!));
+      return campanhasEmCache;
+    })
+    .catch(() => {
+      leituraDasCampanhas = null;
+      return [];
+    });
+  return leituraDasCampanhas;
+}
+
 function useCampanhas() {
   const [lista, setLista] = useState<string[]>(campanhasEmCache ?? []);
   useEffect(() => {
-    if (campanhasEmCache) return;
-    leituraDasCampanhas ??= apiClient
-      .get<{ data: { campanhas: string[] } }>("/api/v1/escritorio/campanhas")
-      .then((r) => (campanhasEmCache = r.data.campanhas ?? []))
-      .catch(() => {
-        leituraDasCampanhas = null;
-        return [];
-      });
-    let vivo = true;
-    void leituraDasCampanhas.then((l) => vivo && setLista(l));
+    ouvintesDasCampanhas.add(setLista);
+    if (!campanhasEmCache) void lerCampanhas();
     return () => {
-      vivo = false;
+      ouvintesDasCampanhas.delete(setLista);
     };
   }, []);
   function acrescentar(c: string) {
     campanhasEmCache = [...(campanhasEmCache ?? lista), c];
-    setLista(campanhasEmCache);
+    ouvintesDasCampanhas.forEach((f) => f(campanhasEmCache!));
   }
-  return { lista, acrescentar };
+  /** Lê de novo do servidor (depois de renomear ou apagar). */
+  function recarregar() {
+    campanhasEmCache = null;
+    leituraDasCampanhas = null;
+    return lerCampanhas();
+  }
+  return { lista, acrescentar, recarregar };
+}
+
+/** Lista para editar o nome ou apagar campanhas. Apagar só tira da lista. */
+function GerenciarCampanhas({ lista, onMudou, onFechar }: { lista: string[]; onMudou: () => void; onFechar: () => void }) {
+  const t = useT();
+  const [editando, setEditando] = useState<string | null>(null);
+  const [texto, setTexto] = useState("");
+  const [apagando, setApagando] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+
+  async function enviar(corpo: Record<string, string>, sucesso: string) {
+    setOcupado(true);
+    try {
+      await apiClient.post("/api/v1/escritorio/campanhas", corpo);
+      toast.success(sucesso);
+      onMudou();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("Não foi possível salvar."));
+    } finally {
+      setOcupado(false);
+      setEditando(null);
+      setApagando(null);
+    }
+  }
+
+  return (
+    <div className="rounded-md border border-border p-2" data-testid="lateral-campanhas-gerenciar">
+      <div className="mb-1 flex items-center justify-between">
+        <span className="text-[11px] font-medium">{t("Editar ou apagar campanhas")}</span>
+        <button type="button" className="text-[11px] text-muted-foreground underline" onClick={onFechar}>
+          {t("Fechar")}
+        </button>
+      </div>
+      {lista.length === 0 && <p className="text-[11px] text-muted-foreground">{t("Nenhuma campanha cadastrada.")}</p>}
+      <ul className="max-h-56 space-y-1 overflow-y-auto">
+        {lista.map((c) => (
+          <li key={c} className="flex items-center gap-1 text-xs">
+            {editando === c ? (
+              <>
+                <Input
+                  autoFocus
+                  value={texto}
+                  onChange={(e) => setTexto(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && texto.trim()) void enviar({ acao: "renomear", de: c, para: texto.trim() }, t("Campanha renomeada em todos os leads."));
+                    if (e.key === "Escape") setEditando(null);
+                  }}
+                  className="h-7 text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  disabled={ocupado || !texto.trim()}
+                  onClick={() => void enviar({ acao: "renomear", de: c, para: texto.trim() }, t("Campanha renomeada em todos os leads."))}
+                >
+                  {t("Salvar")}
+                </Button>
+              </>
+            ) : apagando === c ? (
+              <>
+                <span className="flex-1 truncate">{t("Apagar")} “{c}”?</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  className="h-7 px-2 text-xs"
+                  disabled={ocupado}
+                  onClick={() => void enviar({ acao: "apagar", campanha: c }, t("Campanha apagada da lista."))}
+                >
+                  {t("Sim")}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setApagando(null)}>
+                  {t("Não")}
+                </Button>
+              </>
+            ) : (
+              <>
+                <span className="flex-1 truncate" title={c}>{c}</span>
+                <button
+                  type="button"
+                  className="px-1 text-muted-foreground hover:text-text"
+                  title={t("Editar nome")}
+                  disabled={ocupado}
+                  onClick={() => {
+                    setTexto(c);
+                    setEditando(c);
+                    setApagando(null);
+                  }}
+                >
+                  ✎
+                </button>
+                <button
+                  type="button"
+                  className="px-1 text-muted-foreground hover:text-error"
+                  title={t("Apagar da lista")}
+                  disabled={ocupado}
+                  onClick={() => {
+                    setApagando(c);
+                    setEditando(null);
+                  }}
+                >
+                  🗑
+                </button>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
+        {t("Editar troca o nome em todos os leads. Apagar só tira da lista: os leads antigos continuam com o nome no relatório.")}
+      </p>
+    </div>
+  );
 }
 
 export function FunilDoEscritorio({
@@ -138,6 +267,7 @@ export function FunilDoEscritorio({
   const campanhas = useCampanhas();
   const [adicionando, setAdicionando] = useState(false);
   const [novaCampanha, setNovaCampanha] = useState("");
+  const [gerenciando, setGerenciando] = useState(false);
   useEffect(() => setAdicionando(false), [negocio?.id]);
   // A grafia gravada neste negócio aparece mesmo se a lista ainda não a tem.
   const opcoesDeCampanha = useMemo(() => {
@@ -198,7 +328,11 @@ export function FunilDoEscritorio({
     const existente = opcoesDeCampanha.find((c) => chaveDaCampanha(c) === chaveDaCampanha(texto));
     const valor = existente ?? texto;
     await gravarCampos({ [CHAVE_CAMPANHA]: valor });
-    if (!existente) campanhas.acrescentar(valor);
+    if (!existente) {
+      campanhas.acrescentar(valor);
+      // Se era uma campanha apagada da lista, ela volta a aparecer.
+      void apiClient.post("/api/v1/escritorio/campanhas", { acao: "mostrar", campanha: valor }).catch(() => undefined);
+    }
     else toast.info(`${t("Essa campanha já existia e foi escolhida:")} ${existente}`);
     setAdicionando(false);
   }
@@ -344,9 +478,31 @@ export function FunilDoEscritorio({
             ))}
           </SelectContent>
         </Select>
-        <label className="block text-[11px] font-medium text-muted-foreground" htmlFor={`campanha-${negocio.id}`}>
-          {t("Campanha / quem indicou")}
-        </label>
+        <div className="flex items-center justify-between">
+          <label className="block text-[11px] font-medium text-muted-foreground" htmlFor={`campanha-${negocio.id}`}>
+            {t("Campanha / quem indicou")}
+          </label>
+          {!somenteLeitura && (
+            <button
+              type="button"
+              className="text-[11px] text-muted-foreground underline"
+              onClick={() => setGerenciando((v) => !v)}
+              data-testid="lateral-campanhas-abrir-gerenciar"
+            >
+              {t("Editar lista")}
+            </button>
+          )}
+        </div>
+        {gerenciando && (
+          <GerenciarCampanhas
+            lista={campanhas.lista}
+            onFechar={() => setGerenciando(false)}
+            onMudou={() => {
+              void campanhas.recarregar();
+              onSalvo();
+            }}
+          />
+        )}
         {adicionando ? (
           <div className="flex gap-1">
             <Input

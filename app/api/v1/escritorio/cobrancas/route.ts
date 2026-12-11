@@ -15,6 +15,7 @@ import { fail, ok } from "@/lib/api/wrappers";
 import { requireRole } from "@/lib/auth/require-role";
 import { env } from "@/lib/env";
 import { chamarPlanilha, filaDoDia, hojeNoEscritorio, lerLinhas } from "@/lib/escritorio/cobranca";
+import { requireSupportWrite } from "@/lib/impersonate/support";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -45,6 +46,8 @@ const marcarSchema = z.object({
 });
 
 export async function POST(req: NextRequest): Promise<Response> {
+  const supportDenied = await requireSupportWrite();
+  if (supportDenied) return supportDenied;
   const requestId = randomUUID();
   const authz = await requireRole("agent", { requestId, resource: "escritorio_cobrancas" });
   if (!authz.ok) return authz.response;

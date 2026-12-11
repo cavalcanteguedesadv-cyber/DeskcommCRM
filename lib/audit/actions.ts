@@ -1550,6 +1550,9 @@ export const AUDIT_ACTIONS = [
   // código é o que faz a falta de UPDATE para `authenticated` na 9040 ser
   // aceitável: a única porta da escrita deixa rastro.
   "ouvidoria.status_updated",
+  // Fork Cavalcante & Guedes: a lista de campanhas da lateral do Inbox.
+  "escritorio.campanha_renomeada",
+  "escritorio.campanha_apagada",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */
