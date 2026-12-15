@@ -21,6 +21,7 @@
  * número filtrado e o cheio nunca divergirem de régua.
  */
 import {
+  CHAVE_AREA,
   CHAVE_CAMPANHA,
   campanhasDistintas,
   chaveDaCampanha,
@@ -57,7 +58,68 @@ export interface LinhaDoRelatorio {
   custom_fields: Record<string, unknown> | null;
   created_at: string;
   closed_at: string | null;
+  /** O contato do negócio: liga os negócios repetidos do mesmo cliente. */
+  contact_id?: string | null;
   contato: { name: string | null; phone_number: string | null; tags: string[] | null } | null;
+}
+
+/** Outro negócio do mesmo contato, só o que serve para herdar. */
+export interface NegocioDoMesmoContato {
+  id: string;
+  contact_id: string | null;
+  custom_fields: Record<string, unknown> | null;
+  updated_at: string | null;
+}
+
+const CHAVES_HERDAVEIS = [CHAVE_ORIGEM, CHAVE_CAMPANHA, CHAVE_AREA] as const;
+
+const preenchido = (v: unknown) => typeof v === "string" && v.trim() !== "";
+
+/** As linhas cujo negócio está sem origem, campanha ou área: as que podem herdar. */
+export function faltaCampoHerdavel(l: Pick<LinhaDoRelatorio, "custom_fields">): boolean {
+  return CHAVES_HERDAVEIS.some((k) => !preenchido(l.custom_fields?.[k]));
+}
+
+/**
+ * O MESMO CLIENTE COM MAIS DE UM NEGÓCIO (dez/2026).
+ *
+ * A lateral do Inbox grava origem, campanha e área no negócio que ela mostra
+ * (o aberto, ou o escolhido). Quando o contato tem dois ou três negócios (os
+ * repetidos de antes da regra do lead que volta, ou um "Novo negócio"), o
+ * preenchimento ia para um e o relatório seguia contando o outro como "Sem
+ * origem". Aqui o negócio vazio herda o que outro negócio do mesmo contato já
+ * tem, do mais recente para o mais antigo. O que está gravado no próprio
+ * negócio sempre vence.
+ */
+export function herdarDoMesmoContato<T extends LinhaDoRelatorio>(
+  linhas: readonly T[],
+  outros: readonly NegocioDoMesmoContato[],
+): T[] {
+  const porContato = new Map<string, NegocioDoMesmoContato[]>();
+  for (const o of outros) {
+    if (!o.contact_id) continue;
+    const lista = porContato.get(o.contact_id) ?? [];
+    lista.push(o);
+    porContato.set(o.contact_id, lista);
+  }
+  for (const lista of porContato.values()) lista.sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+
+  return linhas.map((l) => {
+    if (!l.contact_id || !faltaCampoHerdavel(l)) return l;
+    const irmaos = (porContato.get(l.contact_id) ?? []).filter((o) => o.id !== l.id);
+    if (irmaos.length === 0) return l;
+    const campos: Record<string, unknown> = { ...(l.custom_fields ?? {}) };
+    let mudou = false;
+    for (const k of CHAVES_HERDAVEIS) {
+      if (preenchido(campos[k])) continue;
+      const doador = irmaos.find((o) => preenchido(o.custom_fields?.[k]));
+      if (doador) {
+        campos[k] = doador.custom_fields![k];
+        mudou = true;
+      }
+    }
+    return mudou ? { ...l, custom_fields: campos } : l;
+  });
 }
 
 /** Uma linha já traduzida para o relatório (o que a tela filtra e a planilha leva). */
@@ -310,6 +372,15 @@ export function periodosProntos(hoje: Date): Array<{ id: string; rotulo: string;
 
 const dataBr = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
 
+/** "+5561999990000" → "(61) 99999-0000"; o que não for celular/fixo do Brasil fica como veio. */
+export function telefoneBr(numero: string | null | undefined): string {
+  const d = String(numero ?? "").replace(/\D/g, "");
+  const nacional = d.length >= 12 && d.startsWith("55") ? d.slice(2) : d;
+  if (nacional.length === 11) return `(${nacional.slice(0, 2)}) ${nacional.slice(2, 7)}-${nacional.slice(7)}`;
+  if (nacional.length === 10) return `(${nacional.slice(0, 2)}) ${nacional.slice(2, 6)}-${nacional.slice(6)}`;
+  return String(numero ?? "");
+}
+
 /** CSV que o Excel em português abre direto (separador `;` e BOM). */
 export function relatorioEmCsv(linhas: readonly LinhaPronta[], semDadosPessoais = false): string {
   const esc = (v: string) => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
@@ -321,7 +392,7 @@ export function relatorioEmCsv(linhas: readonly LinhaPronta[], semDadosPessoais 
   const corpo = linhas.map((l, i) =>
     [
       dataBr(diaEmBrasilia(l.data)),
-      ...(semDadosPessoais ? [`Lead ${i + 1}`] : [l.nome, l.telefone]),
+      ...(semDadosPessoais ? [`Lead ${i + 1}`] : [l.nome, telefoneBr(l.telefone)]),
       l.uf,
       l.origem,
       l.campanha,
@@ -428,6 +499,7 @@ th{color:#666;font-weight:600;font-size:10px}
 .aviso{background:#fff7e6;border:1px solid #f0d9a8;padding:5px 7px;border-radius:5px;margin-top:6px}
 footer{margin-top:14px;color:#888;font-size:9px}
 .lista td{font-size:9.5px}
+.lista .tel{white-space:nowrap}
 </style></head><body>
 <header>
   <h1>Relatório de leads</h1>
@@ -451,11 +523,11 @@ ${grafico}
 <div class="duas"><div>${tabela("Por estado (DDD)", a.por_uf)}</div><div>${tabela("Por campanha / indicação", a.por_campanha)}</div></div>
 <div class="duas"><div>${lista("Etapa atual dos leads", a.por_etapa, a.entraram)}</div><div>${lista("Motivos de não fechar", a.motivos_de_perda, a.nao_fechou)}</div></div>
 <h2>Leads do período (${linhas.length})</h2>
-<table class="lista"><thead><tr><th>Data</th><th>${semDadosPessoais ? "Lead" : "Nome"}</th><th>UF</th><th>Origem</th><th>Campanha</th><th>Área</th><th>Etapa</th><th>Situação</th></tr></thead><tbody>
+<table class="lista"><thead><tr><th>Data</th><th>${semDadosPessoais ? "Lead" : "Nome"}</th>${semDadosPessoais ? "" : "<th>Telefone</th>"}<th>UF</th><th>Origem</th><th>Campanha</th><th>Área</th><th>Etapa</th><th>Situação</th></tr></thead><tbody>
 ${linhas
   .map(
     (l, i) =>
-      `<tr><td>${dataBr(diaEmBrasilia(l.data))}</td><td>${semDadosPessoais ? `Lead ${i + 1}` : html(l.nome)}</td><td>${html(l.uf)}</td><td>${html(l.origem)}</td><td>${html(l.campanha)}</td><td>${html(l.area)}</td><td>${html(l.etapa)}</td><td>${html(l.situacao)}</td></tr>`,
+      `<tr><td>${dataBr(diaEmBrasilia(l.data))}</td><td>${semDadosPessoais ? `Lead ${i + 1}` : html(l.nome)}</td>${semDadosPessoais ? "" : `<td class="tel">${html(telefoneBr(l.telefone))}</td>`}<td>${html(l.uf)}</td><td>${html(l.origem)}</td><td>${html(l.campanha)}</td><td>${html(l.area)}</td><td>${html(l.etapa)}</td><td>${html(l.situacao)}</td></tr>`,
   )
   .join("")}
 </tbody></table>

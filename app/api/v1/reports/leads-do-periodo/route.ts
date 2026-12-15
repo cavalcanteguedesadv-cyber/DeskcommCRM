@@ -16,7 +16,13 @@ import { z } from "zod";
 import { fail, ok } from "@/lib/api/wrappers";
 import { requireRole } from "@/lib/auth/require-role";
 import { createClient } from "@/lib/supabase/server";
-import { montarRelatorio, type LinhaDoRelatorio } from "@/lib/escritorio/relatorio-de-leads";
+import {
+  faltaCampoHerdavel,
+  herdarDoMesmoContato,
+  montarRelatorio,
+  type LinhaDoRelatorio,
+  type NegocioDoMesmoContato,
+} from "@/lib/escritorio/relatorio-de-leads";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +30,7 @@ const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const querySchema = z.object({ inicio: dia, fim: dia, pipeline_id: z.string().uuid().optional() });
 
 const COLUNAS =
-  "id, title, status, stage_id, value_cents, lost_reason, source, tags, custom_fields, created_at, closed_at, contato:contacts(name, phone_number, tags)";
+  "id, title, status, stage_id, value_cents, lost_reason, source, tags, custom_fields, created_at, closed_at, contact_id, contato:contacts(name, phone_number, tags)";
 const LOTE = 1000;
 const TETO = 20_000;
 
@@ -76,6 +82,28 @@ export async function GET(req: NextRequest): Promise<Response> {
     return fail("internal_error", "Não foi possível montar o relatório.", 500, { requestId });
   }
 
+  // O negócio sem origem/campanha/área herda de outro negócio do MESMO contato
+  // (ver `herdarDoMesmoContato`). Falha nesta leitura não derruba o relatório:
+  // ele sai como antes, só sem a herança.
+  const contatos = [
+    ...new Set(
+      [...criados, ...ganhos].filter(faltaCampoHerdavel).map((l) => l.contact_id).filter((c): c is string => !!c),
+    ),
+  ];
+  const irmaos: NegocioDoMesmoContato[] = [];
+  for (let i = 0; i < contatos.length; i += 200) {
+    const { data, error } = await supabase
+      .from("crm_leads")
+      .select("id, contact_id, custom_fields, updated_at")
+      .eq("organization_id", orgId)
+      .in("contact_id", contatos.slice(i, i + 200));
+    if (error) break;
+    irmaos.push(...((data ?? []) as unknown as NegocioDoMesmoContato[]));
+  }
+
   const nomes = Object.fromEntries(((etapas.data ?? []) as Array<{ id: string; name: string }>).map((e) => [e.id, e.name]));
-  return ok(montarRelatorio({ inicio, fim }, criados, ganhos, nomes), { requestId });
+  return ok(
+    montarRelatorio({ inicio, fim }, herdarDoMesmoContato(criados, irmaos), herdarDoMesmoContato(ganhos, irmaos), nomes),
+    { requestId },
+  );
 }

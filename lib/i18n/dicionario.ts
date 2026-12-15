@@ -52,7 +52,9 @@ export const DICIONARIO: Traducoes = {
   "Não contar no relatório de leads": { es: "No contar en el informe de leads" },
   "Não foi possível alterar este lead.": { es: "No fue posible cambiar este lead." },
   "Sem nomes e telefones (para a agência)": { es: "Sin nombres ni teléfonos (para la agencia)" },
-  "Tira nome e telefone dos clientes do PDF e da planilha": { es: "Quita nombre y teléfono de los clientes del PDF y de la planilla" },
+  "Marcado: o PDF e a planilha saem sem nome e telefone. Desmarcado: saem com nome e telefone.": {
+    es: "Marcado: el PDF y la planilla salen sin nombre ni teléfono. Desmarcado: salen con nombre y teléfono.",
+  },
   "Tirar": { es: "Quitar" },
   "Use o botão Tirar para deixar um contato fora da conta (telefone nosso, parceiro, teste).": { es: "Usa el botón Quitar para dejar un contacto fuera de la cuenta (teléfono propio, socio, prueba)." },
   "Escolha a área": { es: "Elige el área" },

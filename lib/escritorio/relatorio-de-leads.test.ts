@@ -4,10 +4,12 @@ import {
   campanhasDas,
   filtrarLinhas,
   foraDaConta,
+  herdarDoMesmoContato,
   montarRelatorio,
   periodosProntos,
   relatorioEmCsv,
   relatorioEmHtml,
+  telefoneBr,
   type LinhaDoRelatorio,
 } from "./relatorio-de-leads";
 
@@ -69,7 +71,7 @@ describe("relatório de leads", () => {
     const r = montarRelatorio({ inicio: "2026-11-01", fim: "2026-11-30" }, [base({ value_cents: 150050 })], [], etapas);
     const csv = relatorioEmCsv(r.linhas);
     expect(csv.startsWith("﻿Data;Nome")).toBe(true);
-    expect(csv).toContain("03/11/2026;Fulano;+5561999990000;DF;Sem origem informada;;Área não informada;Entrada;Em aberto;;1500,50");
+    expect(csv).toContain("03/11/2026;Fulano;(61) 99999-0000;DF;Sem origem informada;;Área não informada;Entrada;Em aberto;;1500,50");
   });
 
   it("área pelo campo ou pela etiqueta, e o filtro refaz a conta", () => {
@@ -110,5 +112,34 @@ describe("relatório de leads", () => {
     const csv = relatorioEmCsv(r.linhas, true);
     expect(csv).not.toContain("Maria Secreta");
     expect(csv).not.toContain("+5561911110000");
+  });
+});
+
+describe("negócios do mesmo contato e telefone no PDF (dez/2026)", () => {
+  it("o negócio sem origem herda do outro negócio do mesmo contato; o próprio valor vence", () => {
+    const vazio = base({ id: "a", contact_id: "c1", custom_fields: {} });
+    const proprio = base({ id: "b", contact_id: "c2", custom_fields: { origem: "indicacao" } });
+    const sozinho = base({ id: "d", contact_id: "c3", custom_fields: {} });
+    const outros = [
+      { id: "x", contact_id: "c1", custom_fields: { origem: "google_ads" }, updated_at: "2026-12-01T00:00:00Z" },
+      { id: "y", contact_id: "c1", custom_fields: { origem: "instagram_organico", campanha: "Reels" }, updated_at: "2026-12-10T00:00:00Z" },
+      { id: "z", contact_id: "c2", custom_fields: { origem: "google_ads", area: "criminal" }, updated_at: "2026-12-10T00:00:00Z" },
+      { id: "d", contact_id: "c3", custom_fields: {}, updated_at: null },
+    ];
+    const [a, b, d] = herdarDoMesmoContato([vazio, proprio, sozinho], outros);
+    expect(a!.custom_fields).toEqual({ origem: "instagram_organico", campanha: "Reels" });
+    expect(b!.custom_fields).toEqual({ origem: "indicacao", area: "criminal" });
+    expect(d).toBe(sozinho);
+  });
+
+  it("PDF com dados pessoais leva nome e telefone; sem dados, nenhum dos dois", () => {
+    const r = montarRelatorio({ inicio: "2026-11-01", fim: "2026-11-15" }, [base({ contato: { name: "Maria Silva", phone_number: "+5561999990000", tags: [] } })], [], { e1: "Entrada" });
+    const com = relatorioEmHtml(r, r.periodo, {}, r.linhas, "Escritório", false);
+    expect(com).toContain("Maria Silva");
+    expect(com).toContain("(61) 99999-0000");
+    const sem = relatorioEmHtml(r, r.periodo, {}, r.linhas, "Escritório", true);
+    expect(sem).not.toContain("Maria Silva");
+    expect(sem).not.toContain("99999-0000");
+    expect(telefoneBr("+556133334444")).toBe("(61) 3333-4444");
   });
 });

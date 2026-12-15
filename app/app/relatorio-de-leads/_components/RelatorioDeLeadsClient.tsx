@@ -28,6 +28,7 @@ import {
   periodosProntos,
   relatorioEmCsv,
   relatorioEmHtml,
+  telefoneBr,
   type Contagem,
   type FiltrosDoRelatorio,
   type RelatorioDeLeads,
@@ -136,7 +137,10 @@ export function RelatorioDeLeadsClient() {
           </div>
         )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-xs" title={t("Tira nome e telefone dos clientes do PDF e da planilha")}>
+          <label
+            className="flex items-center gap-1.5 text-xs"
+            title={t("Marcado: o PDF e a planilha saem sem nome e telefone. Desmarcado: saem com nome e telefone.")}
+          >
             <input type="checkbox" checked={semDadosPessoais} onChange={(e) => setSemDadosPessoais(e.target.checked)} />
             {t("Sem nomes e telefones (para a agência)")}
           </label>
@@ -237,6 +241,7 @@ export function RelatorioDeLeadsClient() {
                 <tr>
                   <th className="px-3 py-2 font-medium">{t("Data")}</th>
                   <th className="px-3 py-2 font-medium">{t("Nome")}</th>
+                  <th className="px-3 py-2 font-medium">{t("Telefone")}</th>
                   <th className="px-3 py-2 font-medium">{t("UF")}</th>
                   <th className="px-3 py-2 font-medium">{t("Origem")}</th>
                   <th className="px-3 py-2 font-medium">{t("Campanha")}</th>
@@ -251,6 +256,7 @@ export function RelatorioDeLeadsClient() {
                   <tr key={l.id} className={cn("border-t border-border", l.excluido && "opacity-50 line-through")}>
                     <td className="px-3 py-1.5 tabular-nums">{dataBr(diaEmBrasilia(l.data))}</td>
                     <td className="px-3 py-1.5">{l.nome}</td>
+                    <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">{telefoneBr(l.telefone)}</td>
                     <td className="px-3 py-1.5">{l.uf}</td>
                     <td className={cn("px-3 py-1.5", l.origem.startsWith("Sem") && "text-muted-foreground")}>{l.origem}</td>
                     <td className="px-3 py-1.5">{l.campanha}</td>
@@ -271,7 +277,7 @@ export function RelatorioDeLeadsClient() {
                 ))}
                 {linhasDaLista.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-3 py-6 text-center text-muted-foreground">{t("Nenhum lead neste período.")}</td>
+                    <td colSpan={10} className="px-3 py-6 text-center text-muted-foreground">{t("Nenhum lead neste período.")}</td>
                   </tr>
                 )}
               </tbody>
